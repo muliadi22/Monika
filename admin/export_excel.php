@@ -2,6 +2,9 @@
 // admin/export_excel.php
 session_start();
 require_once '../config/database.php';
+require_once '_role_auth.php';
+try { monika_role_patch($conn); } catch (Throwable $e) { http_response_code(500); exit('Database role belum siap.'); }
+monika_require_roles(['admin', 'petugas']);
 
 if(!isset($_SESSION['admin_logged_in'])) { 
     header("Location: login.php"); 
@@ -85,6 +88,7 @@ $bg_admin  = '#fce4d6'; // Oranye Pastel
 ?>
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
 <head>
+    <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
     <!--[if gte mso 9]>
     <xml>
@@ -142,7 +146,7 @@ $bg_admin  = '#fce4d6'; // Oranye Pastel
             <th style="background-color: <?php echo $bg_klinik; ?>;">No Izin Penerbitan</th>
             <th style="background-color: <?php echo $bg_klinik; ?>;">Masa Berlaku Izin</th>
             <!-- Group 2 -->
-            <th style="background-color: <?php echo $bg_eicv; ?>;">Stock Akhir EICV</th>
+            <th style="background-color: <?php echo $bg_eicv; ?>;">Jumlah Stock Akhir</th>
             <th style="background-color: <?php echo $bg_eicv; ?>;">Pemakaian EICV</th>
             <th style="background-color: <?php echo $bg_eicv; ?>;">Jml Permintaan</th>
             <!-- Group 3 -->

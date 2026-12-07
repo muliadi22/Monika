@@ -1,0 +1,139 @@
+/* MONIKA MOBILE RESPONSIVE PATCH
+   Khusus layar kecil: menjaga seluruh isi tetap di dalam viewport.
+   Tidak mengubah alur PHP, query, validasi, database, atau perilaku fitur. */
+@media (max-width: 767.98px) {
+  html, body {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip !important;
+  }
+  body { min-width: 0 !important; }
+  *, *::before, *::after { box-sizing: border-box; }
+  img, svg, video, canvas, iframe { max-width: 100%; }
+  img { height: auto; }
+
+  /* Area utama dan pembungkus halaman */
+  main, .main-content, .content, .content-wrapper, .page-content,
+  .container, .container-fluid, .dashboard-content, .admin-content,
+  .app-content, .wrapper, .page-wrapper {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .container, .container-fluid {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  .row { --bs-gutter-x:  .85rem; min-width: 0; }
+  [class*="col-"] { min-width: 0; }
+  h1 { font-size: clamp(1.35rem, 5vw, 1.8rem) !important; line-height: 1.2 !important; overflow-wrap: anywhere; }
+  h2 { font-size: clamp(1.15rem, 4.3vw, 1.5rem) !important; line-height: 1.25 !important; overflow-wrap: anywhere; }
+  h3, h4 { overflow-wrap: anywhere; }
+
+  /* Kartu, panel, dan ringkasan */
+  .card, .glass-card, .panel, .content-card, .stat-card, .summary-card,
+  .chart-card, .form-card, .table-card, .section-card {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  .card-body { min-width: 0; }
+  .row.g-3 > *, .row.g-4 > * { min-width: 0; }
+
+  /* Flex yang semula satu baris dibuat boleh turun secara alami */
+  .d-flex:not(.flex-nowrap):not(.navbar-nav),
+  .toolbar, .page-header, .header-actions, .action-group, .table-actions,
+  .filter-bar, .filter-toolbar, .search-toolbar {
+    min-width: 0;
+    flex-wrap: wrap !important;
+  }
+  .page-header, .header-actions, .toolbar, .filter-bar, .filter-toolbar {
+    align-items: stretch !important;
+    gap: 10px !important;
+  }
+  .page-header > *, .header-actions > *, .toolbar > *,
+  .filter-bar > *, .filter-toolbar > * { min-width: 0; max-width: 100%; }
+  .page-header .btn, .header-actions .btn { max-width: 100%; }
+
+  /* Input dan pencarian */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select, textarea, .form-control, .form-select {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .input-group { min-width: 0; flex-wrap: nowrap; }
+  .input-group > .form-control { min-width: 0; width: 1%; }
+  .search-wrapper, .search-box, .search-container {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  /* Tombol tidak saling menimpa atau keluar dari kartu */
+  .btn, button, a.btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .btn-group { max-width: 100%; flex-wrap: wrap; }
+  .btn-group > .btn { flex: 0 1 auto; }
+  .modal-dialog { width: auto; max-width: calc(100vw - 24px); margin: 12px auto; }
+  .modal-content, .modal-body { min-width: 0; }
+
+  /* Tabel tetap berada di dalam layar; jika kolom memang banyak,
+     geser hanya area tabel, bukan seluruh halaman. */
+  .table-responsive, .table-wrap, .table-container, .dataTables_wrapper {
+    display: block;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  table.table, .table-responsive > table, .table-wrap > table,
+  .table-container > table {
+    width: 100%;
+    max-width: 100%;
+  }
+  table th, table td { overflow-wrap: anywhere; }
+  .table-responsive table { min-width: 620px; }
+
+  /* Grafik dan elemen visual */
+  .chart-container, .chart-wrapper, .canvas-container,
+  .apexcharts-canvas, .chartjs-render-monitor {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+  canvas { max-width: 100% !important; }
+  pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* Navbar dan identitas pengguna */
+  .navbar, .navbar-admin, .topbar, .top-bar {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .navbar .container, .navbar .container-fluid {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 575.98px) {
+  body { font-size: 14px; }
+  .container, .container-fluid { padding-left: 10px !important; padding-right: 10px !important; }
+  .card, .glass-card, .panel, .content-card, .form-card, .table-card {
+    border-radius: 16px !important;
+  }
+  .card-body { padding: 14px !important; }
+  .table th, .table td { padding: .65rem .55rem !important; }
+  .btn, button, a.btn { font-size: .82rem; }
+  .modal-dialog { margin: 8px auto; max-width: calc(100vw - 16px); }
+  .row { --bs-gutter-x: .65rem; }
+}
+
+/* Very narrow phones */
+@media (max-width: 380px) {
+  .container, .container-fluid { padding-left: 8px !important; padding-right: 8px !important; }
+  .card-body { padding: 12px !important; }
+  .btn, button, a.btn { padding-left: .65rem !important; padding-right: .65rem !important; }
+}

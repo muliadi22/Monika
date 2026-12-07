@@ -4,6 +4,9 @@
 // Menghapus nama di sini TIDAK menghapus data permohonan yang sudah masuk.
 session_start();
 require_once '../config/database.php';
+require_once '_role_auth.php';
+try { monika_role_patch($conn); } catch (Throwable $e) { http_response_code(500); exit('Database role belum siap.'); }
+monika_require_roles(['admin']);
 
 if (!isset($_SESSION['admin_logged_in'])) { header("Location: login.php"); exit(); }
 if (empty($_SESSION['csrf_klinik'])) $_SESSION['csrf_klinik'] = bin2hex(random_bytes(32));
@@ -163,9 +166,10 @@ if (isset($_GET['ajax'])) {
 <!DOCTYPE html>
 <html lang="id" data-theme="light" data-bs-theme="light">
 <head>
+    <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kelola Klinik - Admin Panel</title>
+    <title>Kelola Klinik - Admin Portal</title>
     <script>
         (function () {
             var t = 'light';
@@ -239,7 +243,311 @@ if (isset($_GET['ajax'])) {
         .btn-mini-del:hover { background: #ef4444; border-color: #ef4444; color: #fff; }
         .scroll-area { max-height: 62vh; overflow-y: auto; }
         .scroll-area thead th { position: sticky; top: 0; z-index: 1; }
-    </style>
+
+        /* Popup Hapus Klinik: seragam dengan Hapus Lampiran / Dashboard MONIKA. */
+        .swal2-popup.swal-klinik-hapus {
+            width: min(562px, calc(100vw - 32px)) !important;
+            max-width: calc(100vw - 32px);
+            border: 0; border-radius: 19px;
+            padding: 61px 36px 54px;
+            background: var(--surface-2) !important;
+            color: var(--text) !important;
+            box-shadow: 0 24px 75px rgba(15,23,42,.22);
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+        .swal2-popup.swal-klinik-hapus.swal2-show { animation: klinikPopupIn .28s cubic-bezier(.2,.8,.2,1) both; }
+        .swal2-popup.swal-klinik-hapus .swal2-icon.swal-klinik-ikon {
+            display: flex !important; justify-content: center; align-items: center;
+            width: 56px; height: 56px;
+            margin: 0 auto 28px !important;
+            border: 0 !important; border-radius: 0 !important;
+            background: #dc2626 !important; color: #fff !important;
+            clip-path: polygon(28% 0,72% 0,100% 28%,100% 72%,72% 100%,28% 100%,0 72%,0 28%);
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-icon.swal-klinik-ikon .swal2-icon-content {
+            display: flex !important; justify-content:center; align-items:center;
+            font-size: 35px; font-weight: 800; color: #fff; line-height: 1;
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-title {
+            color: var(--text) !important; font-size: clamp(1.3rem,3vw,1.45rem);
+            font-weight: 800; line-height:1.35; margin:0 0 9px;
+            padding:0;
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-html-container {
+            color: var(--muted) !important;
+            font-size:.92rem; line-height:1.75;
+            max-width:410px; margin:0 auto; padding:0;
+            overflow-wrap:anywhere;
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-html-container b,
+        .swal2-popup.swal-klinik-hapus .swal2-html-container strong { color:var(--text); font-weight:700; }
+        .swal2-popup.swal-klinik-hapus .swal2-actions {
+            display:flex !important; justify-content:center; align-items:center;
+            flex-wrap:wrap; gap:10px; margin:26px 0 0;
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-actions button {
+            border:0 !important; border-radius:999px !important;
+            padding:10px 24px; min-height:40px; margin:0;
+            font-family:inherit; font-size:.93rem; font-weight:700;
+            transition:background .2s ease,transform .2s ease,box-shadow .2s ease;
+        }
+        .swal2-popup.swal-klinik-hapus .swal-klinik-batal {
+            order:1; background:#f5f6f8 !important; color:#171717 !important;
+        }
+        .swal2-popup.swal-klinik-hapus .swal-klinik-batal:hover {
+            background:#e8ebf1 !important; transform:translateY(-1px);
+        }
+        .swal2-popup.swal-klinik-hapus .swal-klinik-konfirmasi {
+            order:2; background:#c92d42 !important; color:#fff !important;
+        }
+        .swal2-popup.swal-klinik-hapus .swal-klinik-konfirmasi:hover {
+            background:#b91c35 !important; box-shadow:0 6px 18px rgba(201,45,66,.2);
+            transform:translateY(-1px);
+        }
+        .swal2-popup.swal-klinik-hapus .swal2-actions button:focus-visible {
+            outline:3px solid #818cf8; outline-offset:3px;
+        }
+        [data-theme="dark"] .swal2-popup.swal-klinik-hapus .swal-klinik-batal {
+            background:#29324c !important; color:#fff !important;
+        }
+        [data-theme="dark"] .swal2-popup.swal-klinik-hapus .swal-klinik-batal:hover { background:#374260 !important; }
+        @keyframes klinikPopupIn { from { opacity:0; transform:translateY(10px) scale(.95); } to { opacity:1; transform:none; } }
+        @media (max-width:576px) { .swal2-popup.swal-klinik-hapus { padding:42px 18px 38px; } }
+        @media (prefers-reduced-motion:reduce) { .swal2-popup.swal-klinik-hapus.swal2-show { animation:none !important; } }
+
+    
+/* MONIKA SHARED VISUAL SYSTEM — visual-only layer */
+:root, [data-theme="light"] {
+  --bg: #f5f7ff;
+  --surface: rgba(255,255,255,.94);
+  --surface-2: #ffffff;
+  --soft: #eef2ff;
+  --border: #e1e7f5;
+  --text: #1e2a4a;
+  --muted: #71809e;
+  --primary: #4f46e5;
+  --grad: linear-gradient(135deg,#6366f1 0%,#3b82f6 58%,#06b6d4 100%);
+  --nav: rgba(255,255,255,.94);
+  --shadow: 0 18px 42px -22px rgba(38,56,112,.24);
+}
+[data-theme="dark"] {
+  --bg: #0b1020;
+  --surface: rgba(21,27,48,.94);
+  --surface-2: #151b30;
+  --soft: #1b2340;
+  --border: #2b365d;
+  --text: #e8ecff;
+  --muted: #a0abc9;
+  --primary: #8b93ff;
+  --grad: linear-gradient(135deg,#6366f1 0%,#3b82f6 58%,#0891b2 100%);
+  --nav: rgba(14,19,38,.96);
+  --shadow: 0 18px 42px -22px rgba(0,0,0,.65);
+}
+@media screen {
+  html { scroll-behavior: smooth; }
+  body {
+    background-color: var(--bg) !important;
+    color: var(--text) !important;
+    background-image:
+      radial-gradient(ellipse at 0% 0%, rgba(99,102,241,.11), transparent 42%),
+      radial-gradient(ellipse at 100% 100%, rgba(6,182,212,.09), transparent 43%) !important;
+    background-attachment: fixed;
+  }
+  .navbar-admin {
+    background: var(--nav) !important;
+    border-bottom: 1px solid var(--border) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+  .glass-card, .surface, .card, .modal-content {
+    background: var(--surface) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 22px !important;
+    box-shadow: var(--shadow) !important;
+    color: var(--text);
+  }
+  .brand-text {
+    background: var(--grad) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+  }
+  .user-chip, .theme-btn {
+    background: var(--surface-2) !important;
+    border: 1px solid var(--border) !important;
+    color: var(--text) !important;
+  }
+  .btn-main, .btn-executive, .btn-green, .btn-submit-generate {
+    background: var(--grad) !important;
+    border: 0 !important;
+    color: #fff !important;
+    box-shadow: 0 9px 20px rgba(79,70,229,.19);
+    transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+  }
+  .btn-main:hover, .btn-executive:hover, .btn-green:hover, .btn-submit-generate:hover {
+    color: #fff !important;
+    filter: brightness(1.04);
+    transform: translateY(-1px);
+    box-shadow: 0 13px 24px rgba(79,70,229,.24);
+  }
+  .form-control, .form-select, input.form-control, select.form-select, textarea.form-control {
+    background-color: var(--surface-2);
+    color: var(--text);
+    border-color: var(--border);
+    border-radius: 12px;
+  }
+  .form-control:focus, .form-select:focus {
+    border-color: #818cf8;
+    box-shadow: 0 0 0 .22rem rgba(99,102,241,.14);
+  }
+  .table {
+    --bs-table-color: var(--text);
+    --bs-table-bg: transparent;
+    --bs-table-border-color: var(--border);
+  }
+  .table thead th {
+    background: var(--soft) !important;
+    color: var(--muted) !important;
+    border-color: var(--border) !important;
+    font-weight: 800;
+    letter-spacing: .045em;
+  }
+  .table tbody td { border-color: var(--border) !important; }
+  .page-title, .h-title, .section-title, .card-heading { color: var(--text); }
+  .page-subtitle, .sub, .text-muted { color: var(--muted) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+
+
+/* MONIKA — tombol kembali ke Dashboard seragam di seluruh halaman */
+.btn-back, .btn-back-dashboard {
+    min-height: 44px !important;
+    padding: .68rem 1.35rem !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: .15rem !important;
+    background: linear-gradient(115deg, #3155e7 0%, #2878ed 55%, #1596e8 100%) !important;
+    color: #ffffff !important;
+    border: 1px solid #2865e8 !important;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, .30), inset 0 1px 0 rgba(255,255,255,.22) !important;
+    font-family: inherit !important;
+    font-size: .9rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    text-decoration: none !important;
+    transition: background .22s ease, color .22s ease, border-color .22s ease, box-shadow .22s ease, transform .22s ease !important;
+}
+.btn-back i, .btn-back-dashboard i {
+    color: #ffffff !important;
+    transition: transform .22s ease, color .22s ease !important;
+}
+.btn-back:hover, .btn-back:focus-visible,
+.btn-back-dashboard:hover, .btn-back-dashboard:focus-visible {
+    background: linear-gradient(115deg, #2446c8 0%, #245fd1 55%, #087fca 100%) !important;
+    color: #ffffff !important;
+    border-color: #1d4ed8 !important;
+    box-shadow: 0 9px 22px rgba(29, 78, 216, .40), inset 0 1px 0 rgba(255,255,255,.18) !important;
+    transform: translateY(-2px) !important;
+    outline: 3px solid rgba(59, 130, 246, .24) !important;
+    outline-offset: 2px !important;
+}
+.btn-back:hover i, .btn-back:focus-visible i,
+.btn-back-dashboard:hover i, .btn-back-dashboard:focus-visible i {
+    color: #ffffff !important;
+    transform: translateX(-3px) !important;
+}
+.btn-back:active, .btn-back-dashboard:active { transform: translateY(0) !important; }
+@media (max-width: 576px) {
+    .btn-back, .btn-back-dashboard { min-height: 42px !important; padding: .62rem 1.05rem !important; font-size: .84rem !important; }
+}
+
+
+/* MONIKA: tombol Keluar seragam pada seluruh menu */
+a.btn-logout-merah,
+button.btn-logout-merah {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid #b91c1c !important;
+  box-shadow: 0 7px 18px rgba(220, 38, 38, .24) !important;
+  font-weight: 700 !important;
+  transition: background .2s ease, box-shadow .2s ease, transform .2s ease !important;
+}
+a.btn-logout-merah:hover,
+button.btn-logout-merah:hover {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%) !important;
+  color: #ffffff !important;
+  border-color: #991b1b !important;
+  box-shadow: 0 10px 22px rgba(220, 38, 38, .32) !important;
+  transform: translateY(-1px);
+}
+a.btn-logout-merah:focus-visible,
+button.btn-logout-merah:focus-visible {
+  outline: 3px solid rgba(248, 113, 113, .45) !important;
+  outline-offset: 3px;
+}
+a.btn-logout-merah:active,
+button.btn-logout-merah:active {
+  transform: translateY(0);
+}
+
+</style>
+
+<link rel="stylesheet" href="../assets/css/monika-ui-standard.css?v=3">
+<style id="monika-back-button-standard">
+/* MONIKA: standardisasi tombol Kembali ke Dashboard pada seluruh menu admin */
+.btn-back,
+.btn-back-dashboard {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: .5rem !important;
+    min-height: 44px !important;
+    height: 44px !important;
+    padding: 0 1.25rem !important;
+    margin: 0 0 1rem 0 !important;
+    border-radius: 999px !important;
+    font-size: .875rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+    vertical-align: middle !important;
+}
+.btn-back i,
+.btn-back-dashboard i {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    flex: 0 0 auto !important;
+}
+@media (max-width: 576px) {
+    .btn-back, .btn-back-dashboard {
+        min-height: 42px !important; height: 42px !important;
+        padding: 0 1rem !important; font-size: .84rem !important;
+    }
+}
+
+/* MONIKA: samakan garis kiri/kanan area tombol Kembali ke Dashboard */
+.dashboard-back-area {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+/* Semua halaman memakai inset konten yang sama: 42px desktop, 16px mobile. */
+.dashboard-content-inset {
+    box-sizing: border-box !important;
+    padding-left: clamp(16px, 3vw, 42px) !important;
+    padding-right: clamp(16px, 3vw, 42px) !important;
+}
+</style>
 </head>
 <body>
 
@@ -259,8 +567,8 @@ if (isset($_GET['ajax'])) {
     </div>
 </nav>
 
-<div class="container-fluid px-3 px-md-5 mb-5">
-    <div class="mb-3"><a href="dashboard.php" class="btn btn-executive btn-back shadow-sm"><i class="bi bi-arrow-left-circle-fill me-2" style="color: var(--primary);"></i> Kembali ke Dashboard</a></div>
+<div class="container-fluid dashboard-content-inset mb-5">
+    <div class="mb-3 dashboard-back-area"><a href="dashboard.php" class="btn btn-executive btn-back shadow-sm"><i class="bi bi-arrow-left-circle-fill me-2" style="color: var(--primary);"></i> Kembali ke Dashboard</a></div>
 
     <div class="row g-4">
         <div class="col-lg-8">
@@ -403,16 +711,36 @@ if (isset($_GET['ajax'])) {
         updatePilihan();
     });
 
+    // Popup bersama untuk semua aksi HAPUS KLINIK.
+    // Klik pada area gelap (di luar popup), tombol Batal, atau Esc membatalkan aksi.
+    function popupHapusKlinik(opsi = {}) {
+        return Swal.fire({
+            icon: 'warning',
+            iconHtml: '!',
+            title: 'Hapus nama klinik?',
+            customClass: {
+                popup: 'swal-klinik-hapus', icon: 'swal-klinik-ikon',
+                confirmButton: 'swal-klinik-konfirmasi', cancelButton: 'swal-klinik-batal'
+            },
+            buttonsStyling: false,
+            showCancelButton: true,
+            allowOutsideClick: true,
+            allowEscapeKey: true,
+            focusCancel: true,
+            confirmButtonText: '<i class="bi bi-trash3 me-1" aria-hidden="true"></i> Ya, Hapus',
+            cancelButtonText: 'Batal',
+            background: getComputedStyle(document.body).getPropertyValue('--surface-2').trim() || '#fff',
+            ...opsi
+        });
+    }
     function konfirmasiHapus(daftar) {
         if (!daftar.length) return;
         const teks = daftar.length === 1
             ? '<b>' + esc(daftar[0]) + '</b> akan dihapus dari daftar saran.'
             : '<b>' + daftar.length + ' nama klinik</b> akan dihapus dari daftar saran.';
-        Swal.fire({
-            icon: 'warning', title: 'Hapus nama klinik?',
-            html: teks + '<br><span style="font-size:.85rem;opacity:.8">Data permohonan yang sudah masuk tidak ikut terhapus.</span>',
-            showCancelButton: true, confirmButtonText: 'Ya, hapus', cancelButtonText: 'Batal',
-            confirmButtonColor: '#ef4444', background: getComputedStyle(document.body).getPropertyValue('--surface-2') || undefined
+        popupHapusKlinik({
+            title: daftar.length === 1 ? 'Hapus 1 klinik?' : 'Hapus ' + daftar.length + ' klinik?',
+            html: teks + '<br><span style="font-size:.85rem;opacity:.8">Data permohonan yang sudah masuk tidak ikut terhapus.</span>'
         }).then(r => {
             if (!r.isConfirmed) return;
             document.getElementById('isiHapus').innerHTML = daftar.map(n => '<input type="hidden" name="nama[]" value="' + esc(n) + '">').join('');
@@ -424,14 +752,18 @@ if (isset($_GET['ajax'])) {
         konfirmasiHapus([b.closest('tr').dataset.nama]);
     });
     document.querySelectorAll('.btn-permanen').forEach(b => b.addEventListener('click', () => {
-        Swal.fire({
-            icon: 'warning', title: 'Hapus permanen?',
+        popupHapusKlinik({
+            title: 'Hapus permanen?',
             html: '<b>' + esc(b.dataset.nama) + '</b> akan dihapus total dari daftar ini dan tidak bisa dikembalikan.<br><span style="font-size:.85rem;opacity:.8">Data permohonan yang sudah masuk tidak ikut terhapus.</span>',
-            showCancelButton: true, confirmButtonText: 'Ya, hapus permanen', cancelButtonText: 'Batal', confirmButtonColor: '#ef4444'
+            confirmButtonText: '<i class="bi bi-trash3 me-1" aria-hidden="true"></i> Ya, Hapus Permanen'
         }).then(r => { if (r.isConfirmed) { document.getElementById('namaPermanen').value = b.dataset.nama; document.getElementById('formPermanen').submit(); } });
     }));
     function aksiMassal(aksi, opsi) {
-        Swal.fire(Object.assign({ icon: 'warning', showCancelButton: true, cancelButtonText: 'Batal' }, opsi)).then(r => {
+        const penghapusan = aksi === 'permanen_semua';
+        const bukaDialog = penghapusan
+            ? popupHapusKlinik({ ...opsi, confirmButtonText: '<i class="bi bi-trash3 me-1" aria-hidden="true"></i> Ya, Hapus Semua' })
+            : Swal.fire(Object.assign({ icon: 'question', showCancelButton: true, cancelButtonText: 'Batal', allowOutsideClick: true }, opsi));
+        bukaDialog.then(r => {
             if (r.isConfirmed) { document.getElementById('aksiMassal').value = aksi; document.getElementById('formMassal').submit(); }
         });
     }
@@ -497,5 +829,7 @@ if (isset($_GET['ajax'])) {
     })();
     <?php endif; ?>
 </script>
+
+<script src="../assets/js/monika-theme-sync.js?v=2"></script>
 </body>
 </html>

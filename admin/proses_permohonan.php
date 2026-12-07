@@ -1,7 +1,14 @@
 <?php
 // admin/proses_permohonan.php
 session_start();
+if (empty($_SESSION['csrf_proses'])) { $_SESSION['csrf_proses'] = bin2hex(random_bytes(32)); }
 require_once '../config/database.php';
+require_once '_role_auth.php';
+try { monika_role_patch($conn); } catch (Throwable $e) {
+    http_response_code(500);
+    exit('Database role belum siap. Hubungi administrator.');
+}
+monika_require_roles(['admin', 'petugas']);
 
 // ==========================================================
 // AUTO PATCH DATABASE: MEMBUAT KOLOM OTOMATIS JIKA BELUM ADA
@@ -19,7 +26,13 @@ try {
         @mysqli_query($conn, "ALTER TABLE permohonan ADD COLUMN nama_kabupaten VARCHAR(100) NULL AFTER nama_klinik");
     }
 
-    // 3. Cek Status Ditolak
+    // 3. Role pemegang kunci agar label Admin/Petugas dapat dibedakan otomatis.
+    $ck_lock_role = @mysqli_query($conn, "SHOW COLUMNS FROM permohonan LIKE 'sedang_diproses_role'");
+    if ($ck_lock_role && mysqli_num_rows($ck_lock_role) === 0) {
+        @mysqli_query($conn, "ALTER TABLE permohonan ADD COLUMN sedang_diproses_role VARCHAR(20) NULL AFTER sedang_diproses_oleh");
+    }
+
+    // 4. Cek Status Ditolak
     if (empty($_SESSION['kolom_tolak_ok'])) {
         $c1 = @mysqli_query($conn, "SHOW COLUMNS FROM permohonan LIKE 'alasan_ditolak'");
         if ($c1 && mysqli_num_rows($c1) === 0) {
@@ -41,14 +54,59 @@ try {
 
 
 if(!isset($_SESSION['admin_logged_in'])) { header("Location: login.php"); exit(); }
-
 $me = session_id();
 
-// BACA NAMA PETUGAS DARI COOKIE AGAR SINKRON DENGAN DASHBOARD
-$nama_akun_asli = $_SESSION['nama_lengkap'] ?? 'Admin';
-$nama_petugas_cookie = isset($_COOKIE['eicv_petugas']) ? trim(preg_replace('/\s+/u', ' ', (string)$_COOKIE['eicv_petugas'])) : '';
-$nama_admin_sekarang = ($nama_petugas_cookie !== '') ? mb_substr($nama_petugas_cookie, 0, 40) : $nama_akun_asli;
-// Catat nama petugas untuk riwayat aktivitas (dibaca trigger database pada koneksi yang sama)
+// IDENTITAS PETUGAS SELALU BERASAL DARI AKUN YANG TERVERIFIKASI SAAT LOGIN.
+// Cookie/LocalStorage tidak pernah digunakan sebagai sumber nama karena dapat diubah pengguna.
+$nama_admin_sekarang = trim((string)($_SESSION['nama_lengkap'] ?? ''));
+if ($nama_admin_sekarang === '') {
+    // Fallback aman untuk sesi lama: ambil nama lengkap berdasarkan username sesi.
+    $username_sesi = trim((string)($_SESSION['admin_username'] ?? ''));
+    if ($username_sesi !== '') {
+        $st_identitas = mysqli_prepare($conn, "SELECT nama_lengkap FROM admin WHERE username = ? LIMIT 1");
+        if ($st_identitas) {
+            mysqli_stmt_bind_param($st_identitas, 's', $username_sesi);
+            mysqli_stmt_execute($st_identitas);
+            $rs_identitas = mysqli_stmt_get_result($st_identitas);
+            if ($rs_identitas && ($row_identitas = mysqli_fetch_assoc($rs_identitas))) {
+                $nama_admin_sekarang = trim((string)$row_identitas['nama_lengkap']);
+            }
+            mysqli_stmt_close($st_identitas);
+        }
+    }
+}
+if ($nama_admin_sekarang === '') $nama_admin_sekarang = 'Akun tidak teridentifikasi';
+
+// Role akun diverifikasi dari database berdasarkan username sesi, bukan dari browser.
+$role_akun_sekarang = strtolower(trim((string)($_SESSION['role'] ?? '')));
+$username_role = trim((string)($_SESSION['admin_username'] ?? ''));
+if ($username_role !== '') {
+    $st_role = mysqli_prepare($conn, "SELECT role FROM admin WHERE username = ? LIMIT 1");
+    if ($st_role) {
+        mysqli_stmt_bind_param($st_role, 's', $username_role);
+        mysqli_stmt_execute($st_role);
+        $rs_role = mysqli_stmt_get_result($st_role);
+        if ($rs_role && ($row_role = mysqli_fetch_assoc($rs_role))) {
+            $role_akun_sekarang = strtolower(trim((string)($row_role['role'] ?? $role_akun_sekarang)));
+        }
+        mysqli_stmt_close($st_role);
+    }
+}
+if ($role_akun_sekarang === 'superadmin') $role_akun_sekarang = 'admin';
+if (!in_array($role_akun_sekarang, ['admin', 'petugas'], true)) {
+    http_response_code(403);
+    exit('Akses ditolak. Role akun tidak valid atau belum ditetapkan.');
+}
+
+// Label yang tampil: Admin cukup disebut "Admin"; Petugas memakai nama lengkap akun.
+$label_pemegang_kunci = static function ($role, $nama) {
+    $role = strtolower(trim((string)$role));
+    $nama = trim((string)$nama);
+    if ($role === 'admin') return 'Admin';
+    if ($role === 'superadmin') return 'Admin';
+    return $nama !== '' ? $nama : 'Petugas lain';
+};
+// Nama yang sama digunakan untuk trigger riwayat aktivitas.
 @mysqli_query($conn, "SET @eicv_aktor = '" . mysqli_real_escape_string($conn, $nama_admin_sekarang) . "'");
 
 $id_permohonan = isset($_GET['id']) ? intval($_GET['id']) : 0;
@@ -66,7 +124,7 @@ if (isset($_GET['ajax_ping'])) {
 // ENDPOINT AJAX 2: MELEPAS KUNCI (UNLOAD/KELUAR)
 // ==========================================
 if (isset($_GET['ajax_release'])) {
-    mysqli_query($conn, "UPDATE permohonan SET sedang_diproses_oleh = NULL, session_lock = NULL, waktu_lock = NULL WHERE id_permohonan = $id_permohonan AND session_lock = '$me'");
+    mysqli_query($conn, "UPDATE permohonan SET sedang_diproses_oleh = NULL, sedang_diproses_role = NULL, session_lock = NULL, waktu_lock = NULL WHERE id_permohonan = $id_permohonan AND session_lock = '$me'");
     exit();
 }
 
@@ -74,11 +132,17 @@ if (isset($_GET['ajax_release'])) {
 // ENDPOINT AJAX 3: POLLING ADMIN 2
 // ==========================================
 if (isset($_GET['ajax_lock'])) {
-    $res_l = mysqli_query($conn, "SELECT sedang_diproses_oleh, session_lock, waktu_lock, status_permohonan FROM permohonan WHERE id_permohonan = $id_permohonan");
+    $res_l = mysqli_query($conn, "SELECT sedang_diproses_oleh, sedang_diproses_role, session_lock, waktu_lock, status_permohonan FROM permohonan WHERE id_permohonan = $id_permohonan");
     $row_l = mysqli_fetch_assoc($res_l);
     
     $lock_ses = trim((string)($row_l['session_lock'] ?? ''));
-    $lock_oleh = trim((string)($row_l['sedang_diproses_oleh'] ?? 'Admin Lain'));
+    $lock_nama = trim((string)($row_l['sedang_diproses_oleh'] ?? ''));
+    $lock_role = trim((string)($row_l['sedang_diproses_role'] ?? ''));
+    if ($lock_role === '' && $lock_nama !== '') {
+        $st_lr = mysqli_prepare($conn, "SELECT role, nama_lengkap FROM admin WHERE username = ? OR nama_lengkap = ? LIMIT 1");
+        if ($st_lr) { mysqli_stmt_bind_param($st_lr, 'ss', $lock_nama, $lock_nama); mysqli_stmt_execute($st_lr); $rs_lr = mysqli_stmt_get_result($st_lr); if ($rs_lr && ($rw_lr = mysqli_fetch_assoc($rs_lr))) { $lock_role = (string)$rw_lr['role']; $lock_nama = (string)$rw_lr['nama_lengkap']; } mysqli_stmt_close($st_lr); }
+    }
+    $lock_oleh = $label_pemegang_kunci($lock_role, $lock_nama);
     $waktu_l = $row_l['waktu_lock'] ?? '';
     $status_saat_ini = $row_l['status_permohonan'] ?? '';
     
@@ -95,9 +159,11 @@ if (isset($_GET['ajax_lock'])) {
 }
 
 $msg = "";
+$msg_type = 'success';
 if (isset($_SESSION['flash_msg'])) {
     $msg = $_SESSION['flash_msg'];
-    unset($_SESSION['flash_msg']);
+    $msg_type = $_SESSION['flash_type'] ?? 'success';
+    unset($_SESSION['flash_msg'], $_SESSION['flash_type']);
 }
 
 function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
@@ -112,6 +178,13 @@ function tglWeb($v, $nama_bulan_indo) {
     $t = strtotime($v);
     return date('d', $t) . ' ' . $nama_bulan_indo[(int)date('n', $t)] . ' ' . date('Y', $t);
 }
+
+$form_proses_errors = $_SESSION['form_proses_errors'] ?? [];
+$form_proses_old = $_SESSION['form_proses_old'] ?? [];
+unset($_SESSION['form_proses_errors'], $_SESSION['form_proses_old']);
+$form_value = static function (string $key, $fallback = '') use (&$form_proses_old) {
+    return array_key_exists($key, $form_proses_old) ? $form_proses_old[$key] : $fallback;
+};
 
 function txtPdf($v) {
     $v = ($v === null || $v === '') ? '-' : (string)$v;
@@ -184,6 +257,17 @@ $data = mysqli_fetch_assoc($result);
 
 if(!$data) { die("Data tidak ditemukan!"); }
 
+// Nama file yang ditampilkan dan diunduh menggunakan kode tracking pemohon.
+// Ekstensi tetap mengikuti format file asli agar PDF/gambar tetap dikenali.
+$kode_tracking_asli = trim((string)($data['kode_tracking'] ?? ''));
+$kode_tracking_aman = preg_replace('/[^A-Za-z0-9_-]/', '_', $kode_tracking_asli);
+if ($kode_tracking_aman === '' || $kode_tracking_aman === null) {
+    $kode_tracking_aman = 'PERMOHONAN-' . (int)$id_permohonan;
+}
+$ext_syarat = strtolower(pathinfo((string)($data['file_syarat'] ?? ''), PATHINFO_EXTENSION));
+$nama_download_syarat = $kode_tracking_aman . ($ext_syarat !== '' ? '.' . $ext_syarat : '');
+$nama_download_terbitan = $kode_tracking_aman . '.pdf';
+
 // ==========================================
 // LOGIKA PENGAMBILALIHAN KUNCI
 // ==========================================
@@ -191,7 +275,23 @@ $cek_ses_lock = $data['session_lock'] ?? null;
 $waktu_lock = $data['waktu_lock'] ?? null;
 $waktu_sekarang = time();
 $is_locked_by_other = false;
-$admin_pembawa_kunci = $data['sedang_diproses_oleh'] ?? 'Admin Lain';
+$nama_pemegang_kunci = trim((string)($data['sedang_diproses_oleh'] ?? ''));
+$role_pemegang_kunci = trim((string)($data['sedang_diproses_role'] ?? ''));
+// Kompatibilitas kunci lama: cari role dan nama lengkap berdasarkan data akun.
+if ($nama_pemegang_kunci !== '') {
+    $st_pemegang = mysqli_prepare($conn, "SELECT nama_lengkap, role FROM admin WHERE username = ? OR nama_lengkap = ? LIMIT 1");
+    if ($st_pemegang) {
+        mysqli_stmt_bind_param($st_pemegang, 'ss', $nama_pemegang_kunci, $nama_pemegang_kunci);
+        mysqli_stmt_execute($st_pemegang);
+        $rs_pemegang = mysqli_stmt_get_result($st_pemegang);
+        if ($rs_pemegang && ($row_pemegang = mysqli_fetch_assoc($rs_pemegang))) {
+            $nama_pemegang_kunci = trim((string)$row_pemegang['nama_lengkap']);
+            if ($role_pemegang_kunci === '') $role_pemegang_kunci = trim((string)$row_pemegang['role']);
+        }
+        mysqli_stmt_close($st_pemegang);
+    }
+}
+$admin_pembawa_kunci = $label_pemegang_kunci($role_pemegang_kunci, $nama_pemegang_kunci);
 
 if (!empty($cek_ses_lock) && $cek_ses_lock !== $me) {
     $selisih_waktu = $waktu_sekarang - strtotime($waktu_lock);
@@ -206,12 +306,54 @@ if (!$is_locked_by_other && !isset($_POST['update_proses']) && !isset($_POST['to
     $waktu_sql = date('Y-m-d H:i:s');
     $safe_nama = mysqli_real_escape_string($conn, $nama_admin_sekarang);
     // SAAT ADMIN MASUK, NAMA PETUGAS YANG BENAR DIREKAM KE DATABASE
-    mysqli_query($conn, "UPDATE permohonan SET sedang_diproses_oleh = '$safe_nama', session_lock = '$me', waktu_lock = '$waktu_sql' WHERE id_permohonan = $id_permohonan");
+    $safe_role = mysqli_real_escape_string($conn, $role_akun_sekarang);
+    mysqli_query($conn, "UPDATE permohonan SET sedang_diproses_oleh = '$safe_nama', sedang_diproses_role = '$safe_role', session_lock = '$me', waktu_lock = '$waktu_sql' WHERE id_permohonan = $id_permohonan");
 }
+
 
 // ==========================================
 // PROSES SIMPAN FORMULAR & UPLOAD FILE
 // ==========================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['update_proses']) || isset($_POST['tolak_permohonan']))) {
+    $csrfKirim = (string)($_POST['csrf_proses'] ?? '');
+    if ($csrfKirim === '' || !hash_equals((string)$_SESSION['csrf_proses'], $csrfKirim)) {
+        http_response_code(403);
+        exit('Sesi formulir tidak valid. Muat ulang halaman lalu coba kembali.');
+    }
+}
+
+/** Validasi dan simpan lampiran Billing/SBBK tanpa mempercayai nama atau ekstensi dari browser. */
+function simpan_lampiran_proses(string $field, string $prefix, string $kodeTracking, string $folder): ?string {
+    if (!isset($_FILES[$field]) || (int)($_FILES[$field]['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) return null;
+    $file = $_FILES[$field];
+    if ((int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string)($file['tmp_name'] ?? ''))) {
+        throw new RuntimeException('Unggahan ' . $prefix . ' gagal. Silakan pilih ulang berkas.');
+    }
+    $tmp = (string)$file['tmp_name'];
+    $size = (int)($file['size'] ?? 0);
+    if ($size <= 0 || $size > 10 * 1024 * 1024) throw new RuntimeException('Ukuran ' . $prefix . ' harus lebih dari 0 dan maksimal 10 MB.');
+    $ext = strtolower(pathinfo((string)($file['name'] ?? ''), PATHINFO_EXTENSION));
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $mime = $finfo->file($tmp);
+    $valid = false;
+    if ($ext === 'pdf' && $mime === 'application/pdf') {
+        $h = fopen($tmp, 'rb');
+        $valid = $h && fread($h, 5) === '%PDF-';
+        if ($h) fclose($h);
+    } elseif (in_array($ext, ['jpg', 'jpeg'], true) && $mime === 'image/jpeg') {
+        $valid = @getimagesize($tmp) !== false;
+        $ext = 'jpg';
+    } elseif ($ext === 'png' && $mime === 'image/png') {
+        $valid = @getimagesize($tmp) !== false;
+    }
+    if (!$valid) throw new RuntimeException('Berkas ' . $prefix . ' harus PDF, JPG, atau PNG yang valid.');
+    if (!is_dir($folder) && !mkdir($folder, 0755, true) && !is_dir($folder)) throw new RuntimeException('Folder penyimpanan ' . $prefix . ' tidak tersedia.');
+    $safeCode = preg_replace('/[^A-Za-z0-9_-]/', '', $kodeTracking);
+    $name = $prefix . '_' . $safeCode . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    if (!move_uploaded_file($tmp, rtrim($folder, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $name)) throw new RuntimeException('Berkas ' . $prefix . ' gagal disimpan.');
+    return $name;
+}
+
 if (isset($_POST['tolak_permohonan'])) {
     if ($is_locked_by_other) {
         $_SESSION['flash_msg'] = "Gagal menolak! Data ini masih aktif diisi oleh: " . $admin_pembawa_kunci;
@@ -230,7 +372,7 @@ if (isset($_POST['tolak_permohonan'])) {
         @unlink("../uploads/dokumen_terbitan/" . basename($data['file_terbitan']));
     }
     $st_t = mysqli_prepare($conn, "UPDATE permohonan SET status_permohonan = 'Ditolak', alasan_ditolak = ?, nama_pic = ?, tanggal_proses = CURDATE(),
-                                   file_terbitan = NULL, sedang_diproses_oleh = NULL, session_lock = NULL, waktu_lock = NULL WHERE id_permohonan = ?");
+                                   file_terbitan = NULL, sedang_diproses_oleh = NULL, sedang_diproses_role = NULL, session_lock = NULL, waktu_lock = NULL WHERE id_permohonan = ?");
     mysqli_stmt_bind_param($st_t, 'ssi', $alasan, $nama_admin_sekarang, $id_permohonan);
     mysqli_stmt_execute($st_t);
     $_SESSION['flash_msg'] = "Permohonan ditolak. Alasan penolakan tersimpan dan tampil di halaman tracking pemohon.";
@@ -244,41 +386,78 @@ if(isset($_POST['update_proses'])) {
         exit();
     }
 
-    $status_baru = $_POST['status_permohonan'];
+    $status_baru = trim((string)($_POST['status_permohonan'] ?? 'Menunggu'));
+    if (!in_array($status_baru, ['Menunggu', 'Diproses', 'Selesai', 'Ditolak'], true)) {
+        http_response_code(422);
+        exit('Status permohonan tidak valid.');
+    }
     $sql_alasan = ($status_baru === 'Ditolak') ? '' : ', alasan_ditolak = NULL';   // keluar dari status Ditolak = alasan dihapus
-    $nama_pic = !empty($_POST['nama_pic']) ? mysqli_real_escape_string($conn, $_POST['nama_pic']) : "";
-    $tanggal_proses = !empty($_POST['tanggal_proses']) ? $_POST['tanggal_proses'] : "";
-    $kuota_disetujui = !empty($_POST['kuota_disetujui']) ? intval($_POST['kuota_disetujui']) : 0;
-    $sisa_kuota = !empty($_POST['sisa_kuota_faktur']) ? intval($_POST['sisa_kuota_faktur']) : 0;
+    $nama_pic_input = trim((string)($_POST['nama_pic'] ?? ''));
+    $tanggal_proses = trim((string)($_POST['tanggal_proses'] ?? ''));
+    if ($tanggal_proses !== '') {
+        $tanggalUmum = DateTime::createFromFormat('!Y-m-d', $tanggal_proses);
+        if (!$tanggalUmum || $tanggalUmum->format('Y-m-d') !== $tanggal_proses) {
+            $_SESSION['flash_msg'] = 'Format tanggal proses tidak valid.';
+            $_SESSION['flash_type'] = 'warning';
+            header('Location: proses_permohonan.php?id=' . $id_permohonan . '#form-terbitan');
+            exit();
+        }
+    }
+
+    // Keempat data terbitan wajib saat status Diproses atau Selesai.
+    // Tanggal proses menjadi acuan pengelompokan realisasi Target Kuota EICV.
+    $kuota_raw = trim((string)($_POST['kuota_disetujui'] ?? ''));
+    $sisa_raw = trim((string)($_POST['sisa_kuota_faktur'] ?? ''));
+    $validasi_form = [];
+    if (in_array($status_baru, ['Diproses', 'Selesai'], true)) {
+        $tanggalObj = DateTime::createFromFormat('!Y-m-d', $tanggal_proses);
+        $tanggalValid = $tanggalObj && $tanggalObj->format('Y-m-d') === $tanggal_proses;
+        if ($nama_pic_input === '') $validasi_form['nama_pic'] = 'Nama PIC wajib diisi.';
+        if (!$tanggalValid) $validasi_form['tanggal_proses'] = 'Tanggal proses wajib diisi.';
+        if ($kuota_raw === '' || !preg_match('/^\d+$/D', $kuota_raw)) $validasi_form['kuota_disetujui'] = 'Kuota diberikan wajib diisi dengan angka 0 atau lebih.';
+        if ($sisa_raw === '' || !preg_match('/^\d+$/D', $sisa_raw)) $validasi_form['sisa_kuota_faktur'] = 'Sisa kuota faktur wajib diisi dengan angka 0 atau lebih.';
+    }
+    if ($validasi_form) {
+        $_SESSION['form_proses_errors'] = $validasi_form;
+        $_SESSION['form_proses_old'] = [
+            'nama_pic' => $nama_pic_input,
+            'tanggal_proses' => $tanggal_proses,
+            'kuota_disetujui' => $kuota_raw,
+            'sisa_kuota_faktur' => $sisa_raw
+        ];
+        $_SESSION['flash_msg'] = 'Lengkapi seluruh 4 kolom Isian Form Terbitan sebelum menyimpan status Diproses atau Selesai.';
+        $_SESSION['flash_type'] = 'warning';
+        header('Location: proses_permohonan.php?id=' . $id_permohonan . '#form-terbitan');
+        exit();
+    }
+
+    $nama_pic = $nama_pic_input !== '' ? mysqli_real_escape_string($conn, $nama_pic_input) : '';
+    $kuota_disetujui = ($kuota_raw !== '' && preg_match('/^\d+$/D', $kuota_raw)) ? (int)$kuota_raw : null;
+    $sisa_kuota = ($sisa_raw !== '' && preg_match('/^\d+$/D', $sisa_raw)) ? (int)$sisa_raw : null;
 
     $q_pic = $nama_pic ? "'$nama_pic'" : "NULL";
     $q_tgl = $tanggal_proses ? "'$tanggal_proses'" : "NULL";
-    $q_kuota = $kuota_disetujui ? $kuota_disetujui : "NULL";
-    $q_sisa = $sisa_kuota ? $sisa_kuota : "NULL";
+    $q_kuota = $kuota_disetujui !== null ? (string)$kuota_disetujui : "NULL";
+    $q_sisa = $sisa_kuota !== null ? (string)$sisa_kuota : "NULL";
 
     $kode_tracking = $data['kode_tracking'];
 
-    // PROSES UPLOAD FILE BILLING
-    $sql_billing = "";
-    $nama_billing = "";
-    if (isset($_FILES['file_billing']) && $_FILES['file_billing']['error'] == UPLOAD_ERR_OK) {
-        if (!is_dir("../uploads/dokumen_billing/")) { @mkdir("../uploads/dokumen_billing/", 0777, true); }
-        $ext = strtolower(pathinfo($_FILES['file_billing']['name'], PATHINFO_EXTENSION));
-        $nama_billing = "BILLING_" . $kode_tracking . "_" . time() . "." . $ext;
-        move_uploaded_file($_FILES['file_billing']['tmp_name'], "../uploads/dokumen_billing/" . $nama_billing);
-        $sql_billing = ", file_billing = '$nama_billing'";
+    // Upload Billing dan SBBK: tipe berkas diverifikasi dari MIME dan isi berkas.
+    $sql_billing = '';
+    $nama_billing = '';
+    $sql_sbbk = '';
+    $nama_sbbk = '';
+    try {
+        $nama_billing = simpan_lampiran_proses('file_billing', 'BILLING', (string)$kode_tracking, __DIR__ . '/../uploads/dokumen_billing') ?? '';
+        $nama_sbbk = simpan_lampiran_proses('file_sbbk', 'SBBK', (string)$kode_tracking, __DIR__ . '/../uploads/dokumen_sbbk') ?? '';
+    } catch (RuntimeException $uploadError) {
+        $_SESSION['flash_msg'] = $uploadError->getMessage();
+        $_SESSION['flash_type'] = 'warning';
+        header('Location: proses_permohonan.php?id=' . $id_permohonan . '#form-terbitan');
+        exit();
     }
-
-    // PROSES UPLOAD FILE SBBK
-    $sql_sbbk = "";
-    $nama_sbbk = "";
-    if (isset($_FILES['file_sbbk']) && $_FILES['file_sbbk']['error'] == UPLOAD_ERR_OK) {
-        if (!is_dir("../uploads/dokumen_sbbk/")) { @mkdir("../uploads/dokumen_sbbk/", 0777, true); }
-        $ext = strtolower(pathinfo($_FILES['file_sbbk']['name'], PATHINFO_EXTENSION));
-        $nama_sbbk = "SBBK_" . $kode_tracking . "_" . time() . "." . $ext;
-        move_uploaded_file($_FILES['file_sbbk']['tmp_name'], "../uploads/dokumen_sbbk/" . $nama_sbbk);
-        $sql_sbbk = ", file_sbbk = '$nama_sbbk'";
-    }
+    if ($nama_billing !== '') $sql_billing = ", file_billing = '" . mysqli_real_escape_string($conn, $nama_billing) . "'";
+    if ($nama_sbbk !== '') $sql_sbbk = ", file_sbbk = '" . mysqli_real_escape_string($conn, $nama_sbbk) . "'";
 
     if($status_baru != 'Selesai') {
         if(!empty($data['file_terbitan']) && file_exists("../uploads/dokumen_terbitan/" . $data['file_terbitan'])) {
@@ -288,9 +467,16 @@ if(isset($_POST['update_proses'])) {
                             status_permohonan = '$status_baru', nama_pic = $q_pic, tanggal_proses = $q_tgl, 
                             kuota_disetujui = $q_kuota, sisa_kuota_faktur = $q_sisa
                             $sql_billing $sql_sbbk,
-                            file_terbitan = NULL, sedang_diproses_oleh = NULL, session_lock = NULL, waktu_lock = NULL $sql_alasan
+                            file_terbitan = NULL, sedang_diproses_oleh = NULL, sedang_diproses_role = NULL, session_lock = NULL, waktu_lock = NULL $sql_alasan
                          WHERE id_permohonan = $id_permohonan";
-        mysqli_query($conn, $query_update);
+        $update_ok = mysqli_query($conn, $query_update);
+        if (!$update_ok) {
+            error_log('Gagal menyimpan proses permohonan ID '.$id_permohonan.': '.mysqli_error($conn));
+            $_SESSION['flash_msg'] = "Gagal menyimpan perubahan. Silakan coba lagi atau hubungi administrator.";
+            $_SESSION['flash_type'] = 'danger';
+            header("Location: proses_permohonan.php?id=" . $id_permohonan . "#form-terbitan");
+            exit();
+        }
         $_SESSION['flash_msg'] = "Perubahan berhasil disimpan!"; 
         
     } else {
@@ -298,9 +484,16 @@ if(isset($_POST['update_proses'])) {
                             status_permohonan = '$status_baru', nama_pic = $q_pic, tanggal_proses = $q_tgl, 
                             kuota_disetujui = $q_kuota, sisa_kuota_faktur = $q_sisa 
                             $sql_billing $sql_sbbk,
-                            sedang_diproses_oleh = NULL, session_lock = NULL, waktu_lock = NULL $sql_alasan
+                            sedang_diproses_oleh = NULL, sedang_diproses_role = NULL, session_lock = NULL, waktu_lock = NULL $sql_alasan
                          WHERE id_permohonan = $id_permohonan";
-        mysqli_query($conn, $query_update);
+        $update_ok = mysqli_query($conn, $query_update);
+        if (!$update_ok) {
+            error_log('Gagal menyelesaikan permohonan ID '.$id_permohonan.': '.mysqli_error($conn));
+            $_SESSION['flash_msg'] = "Gagal menyimpan permohonan. Dokumen terbitan belum dibuat. Silakan coba lagi.";
+            $_SESSION['flash_type'] = 'danger';
+            header("Location: proses_permohonan.php?id=" . $id_permohonan . "#form-terbitan");
+            exit();
+        }
 
         $data_terbaru = mysqli_fetch_assoc(mysqli_query($conn, $query));
 
@@ -378,7 +571,11 @@ if(isset($_POST['update_proses'])) {
         }
 
         // SIMPAN SATU FILE LENGKAP
-        $nama_file_terbitan = "TERBITAN_" . $data_terbaru['kode_tracking'] . ".pdf";
+        $kode_tracking_pdf = preg_replace('/[^A-Za-z0-9_-]/', '_', (string)$data_terbaru['kode_tracking']);
+        if ($kode_tracking_pdf === '' || $kode_tracking_pdf === null) {
+            $kode_tracking_pdf = 'PERMOHONAN-' . (int)$id_permohonan;
+        }
+        $nama_file_terbitan = $kode_tracking_pdf . ".pdf";
         if (!is_dir("../uploads/dokumen_terbitan/")) { @mkdir("../uploads/dokumen_terbitan/", 0777, true); }
         $lokasi_simpan = "../uploads/dokumen_terbitan/" . $nama_file_terbitan;
         $pdf->Output('F', $lokasi_simpan);
@@ -393,6 +590,7 @@ if(isset($_POST['update_proses'])) {
 <!DOCTYPE html>
 <html lang="id" data-theme="light" data-bs-theme="light">
 <head>
+    <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Proses Data - Admin Panel</title>
@@ -461,6 +659,12 @@ if(isset($_POST['update_proses'])) {
         .form-control:focus, .form-select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(99,102,241,0.2); background-color: var(--surface-2); color: var(--text); }
         
         .form-box { background: var(--soft); border: 1px solid var(--border); border-radius: 16px; padding: 1.5rem; }
+        .field-error { color: #ef4444; font-size: .82rem; font-weight: 600; margin: .35rem .15rem 0; line-height: 1.35; }
+        .field-error[hidden] { display: none !important; }
+        #form-terbitan .form-control.is-invalid { border-color: #ef4444 !important; box-shadow: 0 0 0 .2rem rgba(239,68,68,.12) !important; background-image: none; }
+        #form-terbitan .form-control.is-invalid:focus { border-color: #ef4444 !important; }
+        #form-terbitan .form-floating { min-width: 0; }
+        .document-syarat-card { margin-top: 1.25rem; }
         .workflow-step { font-size: 0.84rem; line-height: 1.5; margin-bottom: 0.3rem; display: flex; align-items: flex-start; gap: 6px; }
 
         .drop-zone { border: 2px dashed var(--border); border-radius: 12px; padding: 1.5rem 1rem; text-align: center; background: var(--surface-2); cursor: pointer; transition: all 0.3s ease; position: relative; }
@@ -517,7 +721,290 @@ if(isset($_POST['update_proses'])) {
         #frameLihatLengkap { display: block; width: 100%; height: 100%; border: 0; background: #f8fafc; }
         .pdf-memuat { position: absolute; inset: 8px 12px 12px; display: grid; place-items: center; color: var(--muted); font-weight: 700; pointer-events: none; }
         .pdf-memuat[hidden] { display: none; }
-    </style>
+    
+/* MONIKA SHARED VISUAL SYSTEM — visual-only layer */
+:root, [data-theme="light"] {
+  --bg: #f5f7ff;
+  --surface: rgba(255,255,255,.94);
+  --surface-2: #ffffff;
+  --soft: #eef2ff;
+  --border: #e1e7f5;
+  --text: #1e2a4a;
+  --muted: #71809e;
+  --primary: #4f46e5;
+  --grad: linear-gradient(135deg,#6366f1 0%,#3b82f6 58%,#06b6d4 100%);
+  --nav: rgba(255,255,255,.94);
+  --shadow: 0 18px 42px -22px rgba(38,56,112,.24);
+}
+[data-theme="dark"] {
+  --bg: #0b1020;
+  --surface: rgba(21,27,48,.94);
+  --surface-2: #151b30;
+  --soft: #1b2340;
+  --border: #2b365d;
+  --text: #e8ecff;
+  --muted: #a0abc9;
+  --primary: #8b93ff;
+  --grad: linear-gradient(135deg,#6366f1 0%,#3b82f6 58%,#0891b2 100%);
+  --nav: rgba(14,19,38,.96);
+  --shadow: 0 18px 42px -22px rgba(0,0,0,.65);
+}
+@media screen {
+  html { scroll-behavior: smooth; }
+  body {
+    background-color: var(--bg) !important;
+    color: var(--text) !important;
+    background-image:
+      radial-gradient(ellipse at 0% 0%, rgba(99,102,241,.11), transparent 42%),
+      radial-gradient(ellipse at 100% 100%, rgba(6,182,212,.09), transparent 43%) !important;
+    background-attachment: fixed;
+  }
+  .navbar-admin {
+    background: var(--nav) !important;
+    border-bottom: 1px solid var(--border) !important;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+  .glass-card, .surface, .card, .modal-content {
+    background: var(--surface) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 22px !important;
+    box-shadow: var(--shadow) !important;
+    color: var(--text);
+  }
+  .brand-text {
+    background: var(--grad) !important;
+    -webkit-background-clip: text !important;
+    background-clip: text !important;
+    -webkit-text-fill-color: transparent !important;
+  }
+  .user-chip, .theme-btn {
+    background: var(--surface-2) !important;
+    border: 1px solid var(--border) !important;
+    color: var(--text) !important;
+  }
+  .btn-main, .btn-executive, .btn-green, .btn-submit-generate {
+    background: var(--grad) !important;
+    border: 0 !important;
+    color: #fff !important;
+    box-shadow: 0 9px 20px rgba(79,70,229,.19);
+    transition: transform .18s ease, box-shadow .18s ease, filter .18s ease;
+  }
+  .btn-main:hover, .btn-executive:hover, .btn-green:hover, .btn-submit-generate:hover {
+    color: #fff !important;
+    filter: brightness(1.04);
+    transform: translateY(-1px);
+    box-shadow: 0 13px 24px rgba(79,70,229,.24);
+  }
+  .form-control, .form-select, input.form-control, select.form-select, textarea.form-control {
+    background-color: var(--surface-2);
+    color: var(--text);
+    border-color: var(--border);
+    border-radius: 12px;
+  }
+  .form-control:focus, .form-select:focus {
+    border-color: #818cf8;
+    box-shadow: 0 0 0 .22rem rgba(99,102,241,.14);
+  }
+  .table {
+    --bs-table-color: var(--text);
+    --bs-table-bg: transparent;
+    --bs-table-border-color: var(--border);
+  }
+  .table thead th {
+    background: var(--soft) !important;
+    color: var(--muted) !important;
+    border-color: var(--border) !important;
+    font-weight: 800;
+    letter-spacing: .045em;
+  }
+  .table tbody td { border-color: var(--border) !important; }
+  .page-title, .h-title, .section-title, .card-heading { color: var(--text); }
+  .page-subtitle, .sub, .text-muted { color: var(--muted) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+
+
+/* MONIKA — tombol kembali ke Dashboard seragam di seluruh halaman */
+.btn-back, .btn-back-dashboard {
+    min-height: 44px !important;
+    padding: .68rem 1.35rem !important;
+    border-radius: 999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: .15rem !important;
+    background: linear-gradient(115deg, #3155e7 0%, #2878ed 55%, #1596e8 100%) !important;
+    color: #ffffff !important;
+    border: 1px solid #2865e8 !important;
+    box-shadow: 0 6px 16px rgba(37, 99, 235, .30), inset 0 1px 0 rgba(255,255,255,.22) !important;
+    font-family: inherit !important;
+    font-size: .9rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    text-decoration: none !important;
+    transition: background .22s ease, color .22s ease, border-color .22s ease, box-shadow .22s ease, transform .22s ease !important;
+}
+.btn-back i, .btn-back-dashboard i {
+    color: #ffffff !important;
+    transition: transform .22s ease, color .22s ease !important;
+}
+.btn-back:hover, .btn-back:focus-visible,
+.btn-back-dashboard:hover, .btn-back-dashboard:focus-visible {
+    background: linear-gradient(115deg, #2446c8 0%, #245fd1 55%, #087fca 100%) !important;
+    color: #ffffff !important;
+    border-color: #1d4ed8 !important;
+    box-shadow: 0 9px 22px rgba(29, 78, 216, .40), inset 0 1px 0 rgba(255,255,255,.18) !important;
+    transform: translateY(-2px) !important;
+    outline: 3px solid rgba(59, 130, 246, .24) !important;
+    outline-offset: 2px !important;
+}
+.btn-back:hover i, .btn-back:focus-visible i,
+.btn-back-dashboard:hover i, .btn-back-dashboard:focus-visible i {
+    color: #ffffff !important;
+    transform: translateX(-3px) !important;
+}
+.btn-back:active, .btn-back-dashboard:active { transform: translateY(0) !important; }
+@media (max-width: 576px) {
+    .btn-back, .btn-back-dashboard { min-height: 42px !important; padding: .62rem 1.05rem !important; font-size: .84rem !important; }
+}
+
+
+/* MONIKA: tombol Keluar seragam pada seluruh menu */
+a.btn-logout-merah,
+button.btn-logout-merah {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid #b91c1c !important;
+  box-shadow: 0 7px 18px rgba(220, 38, 38, .24) !important;
+  font-weight: 700 !important;
+  transition: background .2s ease, box-shadow .2s ease, transform .2s ease !important;
+}
+a.btn-logout-merah:hover,
+button.btn-logout-merah:hover {
+  background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%) !important;
+  color: #ffffff !important;
+  border-color: #991b1b !important;
+  box-shadow: 0 10px 22px rgba(220, 38, 38, .32) !important;
+  transform: translateY(-1px);
+}
+a.btn-logout-merah:focus-visible,
+button.btn-logout-merah:focus-visible {
+  outline: 3px solid rgba(248, 113, 113, .45) !important;
+  outline-offset: 3px;
+}
+a.btn-logout-merah:active,
+button.btn-logout-merah:active {
+  transform: translateY(0);
+}
+
+</style>
+
+<style id="monika-swal-motion">
+.swal2-popup.monika-success-popup {
+    border: 1px solid rgba(255,255,255,.72) !important;
+    border-radius: 24px !important;
+    box-shadow: 0 24px 70px rgba(15,23,42,.22) !important;
+    overflow: hidden;
+}
+.swal2-popup.monika-success-popup.swal2-show {
+    animation: monikaPopupIn .48s cubic-bezier(.16,1,.3,1) both !important;
+}
+.swal2-popup.monika-success-popup.swal2-hide {
+    animation: monikaPopupOut .22s ease-in both !important;
+}
+@keyframes monikaPopupIn {
+    from { opacity: 0; transform: translate3d(0,18px,0) scale(.965); }
+    to { opacity: 1; transform: translate3d(0,0,0) scale(1); }
+}
+@keyframes monikaPopupOut {
+    to { opacity: 0; transform: translate3d(0,8px,0) scale(.985); }
+}
+.swal2-popup.monika-success-popup .swal2-icon {
+    margin: 0 auto 1rem !important;
+    transform-origin: center;
+    animation: monikaIconIn .55s cubic-bezier(.16,1,.3,1) .08s both;
+}
+@keyframes monikaIconIn {
+    from { opacity: 0; transform: scale(.72) rotate(-12deg); }
+    to { opacity: 1; transform: scale(1) rotate(0); }
+}
+.swal2-popup.monika-success-popup .swal2-success-circular-line-left,
+.swal2-popup.monika-success-popup .swal2-success-circular-line-right,
+.swal2-popup.monika-success-popup .swal2-success-fix { display: none !important; }
+.swal2-popup.monika-success-popup .swal2-success-ring {
+    border-color: rgba(16,185,129,.18) !important;
+}
+.swal2-popup.monika-success-popup .swal2-success-line-tip,
+.swal2-popup.monika-success-popup .swal2-success-line-long {
+    background-color: #10b981 !important;
+}
+.swal2-popup.monika-success-popup .swal2-timer-progress-bar {
+    height: 4px !important;
+    background: linear-gradient(90deg,#10b981,#34d399) !important;
+}
+@media (prefers-reduced-motion: reduce) {
+    .swal2-popup.monika-success-popup.swal2-show,
+    .swal2-popup.monika-success-popup.swal2-hide,
+    .swal2-popup.monika-success-popup .swal2-icon { animation: none !important; }
+}
+</style>
+
+
+<link rel="stylesheet" href="../assets/css/monika-ui-standard.css?v=3">
+<style id="monika-back-button-standard">
+/* MONIKA: standardisasi tombol Kembali ke Dashboard pada seluruh menu admin */
+.btn-back,
+.btn-back-dashboard {
+    box-sizing: border-box !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: .5rem !important;
+    min-height: 44px !important;
+    height: 44px !important;
+    padding: 0 1.25rem !important;
+    margin: 0 0 1rem 0 !important;
+    border-radius: 999px !important;
+    font-size: .875rem !important;
+    font-weight: 700 !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+    vertical-align: middle !important;
+}
+.btn-back i,
+.btn-back-dashboard i {
+    margin: 0 !important;
+    padding: 0 !important;
+    line-height: 1 !important;
+    flex: 0 0 auto !important;
+}
+@media (max-width: 576px) {
+    .btn-back, .btn-back-dashboard {
+        min-height: 42px !important; height: 42px !important;
+        padding: 0 1rem !important; font-size: .84rem !important;
+    }
+}
+
+/* MONIKA: samakan garis kiri/kanan area tombol Kembali ke Dashboard */
+.dashboard-back-area {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+}
+/* Semua halaman memakai inset konten yang sama: 42px desktop, 16px mobile. */
+.dashboard-content-inset {
+    box-sizing: border-box !important;
+    padding-left: clamp(16px, 3vw, 42px) !important;
+    padding-right: clamp(16px, 3vw, 42px) !important;
+}
+</style>
 </head>
 <body>
 
@@ -544,34 +1031,34 @@ if(isset($_POST['update_proses'])) {
     </div>
 </nav>
 
-<div class="container-fluid px-3 px-md-5 mt-2 mb-3">
+<div class="container-fluid dashboard-content-inset mt-2 mb-3 dashboard-back-area">
     <a href="dashboard.php" id="linkDashboard" class="btn btn-back-dashboard shadow-sm">
         <i class="bi bi-arrow-left-circle-fill me-2" style="color: var(--primary);"></i> Kembali ke Dashboard
     </a>
 </div>
 
-<div class="container-fluid px-3 px-md-5 mb-5">
+<div class="container-fluid dashboard-content-inset mb-5">
 
     <?php if($is_locked_by_other): ?>
         <div class="alert alert-warning border-0 rounded-4 fw-bold shadow-sm d-flex align-items-center gap-3 px-4 py-3 mb-4" style="background: rgba(245,158,11,.15); color: #b45309;">
             <i class="bi bi-cone-striped fs-3"></i>
             <div>
                 Peringatan: Data ini sedang diisi oleh <b><?php echo e($admin_pembawa_kunci); ?></b>.<br>
-                <span class="fw-normal small">Anda berada dalam Mode Pantau (Hanya membaca) untuk mencegah tabrakan. Saat admin tersebut selesai/keluar, halaman otomatis dimuat ulang dan Anda dapat langsung mengisi data.</span>
+                <span class="fw-normal small">Anda berada dalam Mode Pantau (Hanya membaca) untuk mencegah tabrakan. Saat proses tersebut selesai/keluar, halaman otomatis dimuat ulang dan Anda dapat langsung mengisi data.</span>
             </div>
         </div>
     <?php endif; ?>
 
-    <div class="row g-4 align-items-stretch">
+    <div class="row g-4 align-items-start">
         <!-- KOLOM KIRI: DETAIL PEMOHON -->
         <div class="col-lg-7">
-            <div class="glass-card p-4 p-md-5 h-100 d-flex flex-column">
+            <div class="glass-card p-4 p-md-5">
                 <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-4" style="border-color: var(--border) !important;">
                     <div class="section-title m-0"><i class="bi bi-person-lines-fill"></i> Detail Pemohon</div>
                     <span class="badge user-chip border shadow-sm px-3 py-2 fs-6 rounded-pill" style="font-family: monospace;"><?php echo e($data['kode_tracking']); ?></span>
                 </div>
                 
-                <div class="flex-grow-1">
+                <div>
                     <div class="detail-group">
                         <div class="group-title"><i class="bi bi-person-badge"></i> Data Pemohon & Klinik</div>
                         <div class="row">
@@ -638,11 +1125,11 @@ if(isset($_POST['update_proses'])) {
                 </div>
 
                 <?php if($data['file_syarat']): ?>
-                <div class="mt-auto pt-3 border-top" style="border-color: var(--border) !important;">
-                    <div class="d-flex justify-content-between align-items-center p-3 rounded-4" style="background: var(--surface-2); border: 1px dashed var(--primary);">
+                <div class="document-syarat-card pt-3 border-top" style="border-color: var(--border) !important;">
+                    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center p-3 rounded-4" style="background: var(--surface-2); border: 1px dashed var(--primary);">
                         <div>
                             <div class="data-label mb-1"><i class="bi bi-paperclip"></i> Dokumen Syarat</div>
-                            <div class="fw-semibold small text-muted"><?php echo htmlspecialchars($data['file_syarat']); ?></div>
+                            <div class="fw-semibold small text-muted"><?php echo e($nama_download_syarat); ?></div>
                         </div>
                         <button type="button" class="btn btn-sm px-4 py-2 text-white fw-bold rounded-pill" style="background: var(--grad);" data-bs-toggle="modal" data-bs-target="#docPreviewModal">
                             <i class="bi bi-eye-fill me-1"></i> Pratinjau
@@ -655,8 +1142,8 @@ if(isset($_POST['update_proses'])) {
 
         <!-- KOLOM KANAN: AKSI ADMIN -->
         <div class="col-lg-5">
-            <div class="glass-card p-4 p-md-5 h-100 d-flex flex-column" style="border: 2px solid var(--primary);">
-                <div class="section-title"><i class="bi bi-sliders"></i> Aksi Admin</div>
+            <div class="glass-card p-4 p-md-5" style="border: 2px solid var(--primary);">
+                <div class="section-title"><i class="bi bi-sliders"></i> Aksi Pemrosesan</div>
                 
                 <?php if(!$is_locked_by_other): ?>
                 <div class="alert mb-4 border rounded-4" style="background: var(--aurora1); border-color: var(--border) !important; color: var(--text);">
@@ -668,6 +1155,7 @@ if(isset($_POST['update_proses'])) {
                 <?php endif; ?>
 
                 <form method="POST" action="" id="formProses" enctype="multipart/form-data" class="flex-grow-1 d-flex flex-column">
+                    <input type="hidden" name="csrf_proses" value="<?php echo e($_SESSION['csrf_proses']); ?>">
                     <div class="data-label mb-3" style="color: var(--text);">Status Pengajuan</div>
                     <div class="stepper-container <?php echo $is_locked_by_other ? 'stepper-locked' : ''; ?>">
                         <div class="stepper-line"></div>
@@ -702,13 +1190,34 @@ if(isset($_POST['update_proses'])) {
                     </div>
                     <?php endif; ?>
 
-                    <div class="form-box mb-3 mt-2">
-                        <div class="data-label mb-3" style="color: var(--text);"><i class="bi bi-pen me-1"></i> Isian Form Terbitan</div>
-                        <div class="form-floating mb-3"><input type="text" name="nama_pic" class="form-control fw-semibold" id="pic" value="<?php echo htmlspecialchars($data['nama_pic'] ?? ''); ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>><label for="pic">Nama PIC</label></div>
-                        <div class="form-floating mb-3"><input type="date" name="tanggal_proses" class="form-control fw-semibold" id="tglp" value="<?php echo $data['tanggal_proses']; ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>><label for="tglp">Tanggal Proses</label></div>
-                        <div class="row g-2 mb-3">
-                            <div class="col-6"><div class="form-floating"><input type="number" name="kuota_disetujui" class="form-control fw-semibold" id="ksetuju" value="<?php echo $data['kuota_disetujui']; ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>><label for="ksetuju">Kuota Diberikan</label></div></div>
-                            <div class="col-6"><div class="form-floating"><input type="number" name="sisa_kuota_faktur" class="form-control fw-semibold" id="sfaktur" value="<?php echo $data['sisa_kuota_faktur']; ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>><label for="sfaktur">Sisa Kuota Faktur</label></div></div>
+                    <div class="form-box mb-3 mt-2" id="form-terbitan">
+                        <div class="data-label mb-2" style="color: var(--text);"><i class="bi bi-pen me-1"></i> Isian Form Terbitan</div>
+                        <div class="small mb-3" style="color:var(--muted);">Keempat kolom bertanda wajib diisi saat status <b>Diproses</b> atau <b>Selesai</b>. Tanggal proses menjadi acuan realisasi Target Kuota EICV.</div>
+                        <div class="form-floating mb-3">
+                            <input type="text" name="nama_pic" class="form-control fw-semibold <?php echo isset($form_proses_errors['nama_pic']) ? 'is-invalid' : ''; ?>" id="pic" value="<?php echo e($form_value('nama_pic', $data['nama_pic'] ?? '')); ?>" autocomplete="name" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>>
+                            <label for="pic">Nama PIC <span class="text-danger">*</span></label>
+                            <div class="field-error" id="error-pic" <?php echo isset($form_proses_errors['nama_pic']) ? '' : 'hidden'; ?>><?php echo e($form_proses_errors['nama_pic'] ?? 'Nama PIC wajib diisi.'); ?></div>
+                        </div>
+                        <div class="form-floating mb-3">
+                            <input type="date" name="tanggal_proses" class="form-control fw-semibold <?php echo isset($form_proses_errors['tanggal_proses']) ? 'is-invalid' : ''; ?>" id="tglp" value="<?php echo e($form_value('tanggal_proses', $data['tanggal_proses'] ?? '')); ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>>
+                            <label for="tglp">Tanggal Proses <span class="text-danger">*</span></label>
+                            <div class="field-error" id="error-tglp" <?php echo isset($form_proses_errors['tanggal_proses']) ? '' : 'hidden'; ?>><?php echo e($form_proses_errors['tanggal_proses'] ?? 'Tanggal proses wajib diisi.'); ?></div>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-md-6">
+                                <div class="form-floating">
+                                    <input type="number" name="kuota_disetujui" class="form-control fw-semibold <?php echo isset($form_proses_errors['kuota_disetujui']) ? 'is-invalid' : ''; ?>" id="ksetuju" min="0" step="1" value="<?php echo e($form_value('kuota_disetujui', $data['kuota_disetujui'] ?? '')); ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>>
+                                    <label for="ksetuju">Kuota Diberikan <span class="text-danger">*</span></label>
+                                </div>
+                                <div class="field-error" id="error-ksetuju" <?php echo isset($form_proses_errors['kuota_disetujui']) ? '' : 'hidden'; ?>><?php echo e($form_proses_errors['kuota_disetujui'] ?? 'Isi dengan angka 0 atau lebih.'); ?></div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="form-floating">
+                                    <input type="number" name="sisa_kuota_faktur" class="form-control fw-semibold <?php echo isset($form_proses_errors['sisa_kuota_faktur']) ? 'is-invalid' : ''; ?>" id="sfaktur" min="0" step="1" value="<?php echo e($form_value('sisa_kuota_faktur', $data['sisa_kuota_faktur'] ?? '')); ?>" <?php echo $is_locked_by_other ? 'readonly' : ''; ?>>
+                                    <label for="sfaktur">Sisa Kuota Faktur <span class="text-danger">*</span></label>
+                                </div>
+                                <div class="field-error" id="error-sfaktur" <?php echo isset($form_proses_errors['sisa_kuota_faktur']) ? '' : 'hidden'; ?>><?php echo e($form_proses_errors['sisa_kuota_faktur'] ?? 'Isi dengan angka 0 atau lebih.'); ?></div>
+                            </div>
                         </div>
 
                         <div class="row g-3 pt-3 mt-1 border-top" style="border-color: var(--border) !important;">
@@ -767,18 +1276,21 @@ if(isset($_POST['update_proses'])) {
     <div class="modal-dialog modal-xl modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title fw-bold" style="color: var(--primary);"><i class="bi bi-file-earmark-text me-2"></i>Pratinjau Dokumen Syarat</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-            </div>
+    <h5 class="modal-title fw-bold" style="color: var(--primary);"><i class="bi bi-file-earmark-text me-2"></i>Pratinjau Dokumen Syarat</h5>
+    <div class="d-flex align-items-center ms-auto">
+        <a href="../uploads/dokumen_syarat/<?php echo rawurlencode(basename((string)$data['file_syarat'])); ?>" download="<?php echo e($nama_download_syarat); ?>" class="btn btn-sm btn-outline-primary rounded-pill fw-bold me-3"><i class="bi bi-download me-1"></i> Unduh</a>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    </div>
+</div>
             <div class="modal-body p-0" style="height: 75vh; background: #525659;">
                 <?php 
                     $ext = strtolower(pathinfo($data['file_syarat'], PATHINFO_EXTENSION));
                     if($ext === 'pdf'):
                 ?>
-                    <iframe src="../uploads/dokumen_syarat/<?php echo $data['file_syarat']; ?>#toolbar=0" width="100%" height="100%" style="border: none;"></iframe>
+                    <iframe src="../uploads/dokumen_syarat/<?php echo rawurlencode(basename((string)$data['file_syarat'])); ?>#toolbar=0" width="100%" height="100%" style="border: none;"></iframe>
                 <?php else: ?>
                     <div class="w-100 h-100 d-flex justify-content-center align-items-center" style="overflow: auto; padding: 20px;">
-                        <img src="../uploads/dokumen_syarat/<?php echo $data['file_syarat']; ?>" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+                        <img src="../uploads/dokumen_syarat/<?php echo rawurlencode(basename((string)$data['file_syarat'])); ?>" style="max-width: 100%; max-height: 100%; object-fit: contain;">
                     </div>
                 <?php endif; ?>
             </div>
@@ -793,7 +1305,7 @@ if(isset($_POST['update_proses'])) {
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title fw-bold" style="color: var(--primary);"><i class="bi bi-file-earmark-pdf-fill text-danger me-2"></i>Dokumen Lengkap · <?php echo e($data['kode_tracking']); ?></h5>
-                <a href="../uploads/dokumen_terbitan/<?php echo e($data['file_terbitan']); ?>" download class="btn btn-sm btn-outline-primary rounded-pill fw-bold ms-auto me-3"><i class="bi bi-download me-1"></i> Unduh</a>
+                <a href="../uploads/dokumen_terbitan/<?php echo rawurlencode(basename((string)$data['file_terbitan'])); ?>" download="<?php echo e($nama_download_terbitan); ?>" class="btn btn-sm btn-outline-primary rounded-pill fw-bold ms-auto me-3"><i class="bi bi-download me-1"></i> Unduh</a>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
@@ -810,6 +1322,7 @@ if(isset($_POST['update_proses'])) {
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
             <form method="POST" action="" id="formTolak">
+                <input type="hidden" name="csrf_proses" value="<?php echo e($_SESSION['csrf_proses']); ?>">
                 <input type="hidden" name="tolak_permohonan" value="1">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" style="color: #dc2626;"><i class="bi bi-x-octagon-fill me-2"></i>Tolak Permohonan</h5>
@@ -838,7 +1351,14 @@ if(isset($_POST['update_proses'])) {
 <?php endif; ?>
 
 <script>
-    window.addEventListener('load', () => { window.scrollTo(0, 0); });
+    window.addEventListener('load', () => {
+        if (window.location.hash === '#form-terbitan') {
+            const formTerbitan = document.getElementById('form-terbitan');
+            if (formTerbitan) formTerbitan.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+            window.scrollTo(0, 0);
+        }
+    });
 
     /* Matikan efek berat di latar selama pratinjau dokumen terbuka (scroll PDF jadi ringan) */
     ['modalLihatLengkap', 'docPreviewModal'].forEach(id => {
@@ -917,7 +1437,58 @@ if(isset($_POST['update_proses'])) {
     const inputStatus = document.getElementById('inputStatus');
     const stepperProgress = document.getElementById('stepperProgress');
 
+    function syncRequiredProcessFields(statusValue) {
+        const wajib = statusValue === 'Diproses' || statusValue === 'Selesai';
+        ['pic', 'tglp', 'ksetuju', 'sfaktur'].forEach(id => {
+            const field = document.getElementById(id);
+            if (field) { field.required = false; field.setAttribute('aria-required', wajib ? 'true' : 'false'); }
+        });
+    }
+
+    function validateTerbitanFields(showErrors = true) {
+        const wajib = inputStatus.value === 'Diproses' || inputStatus.value === 'Selesai';
+        const checks = [
+            ['pic', 'error-pic', 'Nama PIC wajib diisi.', v => v.trim() !== ''],
+            ['tglp', 'error-tglp', 'Tanggal proses wajib diisi.', v => v.trim() !== ''],
+            ['ksetuju', 'error-ksetuju', 'Kuota diberikan wajib diisi dengan angka 0 atau lebih.', v => /^\d+$/.test(v.trim())],
+            ['sfaktur', 'error-sfaktur', 'Sisa kuota faktur wajib diisi dengan angka 0 atau lebih.', v => /^\d+$/.test(v.trim())]
+        ];
+        let firstInvalid = null;
+        checks.forEach(([fieldId, errorId, message, test]) => {
+            const field = document.getElementById(fieldId);
+            const error = document.getElementById(errorId);
+            if (!field || !error) return;
+            const invalid = wajib && !test(field.value);
+            if (showErrors) {
+                field.classList.toggle('is-invalid', invalid);
+                error.textContent = message;
+                error.hidden = !invalid;
+            }
+            if (invalid && !firstInvalid) firstInvalid = field;
+        });
+        if (firstInvalid && showErrors) {
+            firstInvalid.focus();
+            firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return !firstInvalid;
+    }
+
+    ['pic', 'tglp', 'ksetuju', 'sfaktur'].forEach(id => {
+        const field = document.getElementById(id);
+        if (!field) return;
+        field.addEventListener('input', () => {
+            if (field.classList.contains('is-invalid')) validateTerbitanFields(true);
+        });
+        field.addEventListener('change', () => {
+            if (field.classList.contains('is-invalid')) validateTerbitanFields(true);
+        });
+    });
+    if (formProses) formProses.addEventListener('submit', event => {
+        if (!validateTerbitanFields(true)) event.preventDefault();
+    });
+
     function updateVisualStepper(statusValue) {
+        syncRequiredProcessFields(statusValue);
         if (statusValue === 'Ditolak') {   // ditolak: stepper dikosongkan (tidak ada tahap aktif)
             stepperProgress.style.width = '0%';
             stepItems.forEach(step => step.classList.remove('active', 'completed'));
@@ -986,7 +1557,7 @@ if(isset($_POST['update_proses'])) {
     document.addEventListener('DOMContentLoaded', function() {
         Swal.fire({
             title: 'Peringatan: Data Sedang Diisi',
-            html: 'Admin <b><?php echo addslashes(e($admin_pembawa_kunci)); ?></b> sedang memproses data ini secara aktif.<br><br>Anda masuk dalam <b>Mode Pantau</b> (tombol simpan disembunyikan) untuk mencegah tabrakan data. Mohon tunggu, layar Anda akan dimuat ulang otomatis begitu admin tersebut selesai.',
+            html: '<b><?php echo addslashes(e($admin_pembawa_kunci)); ?></b> sedang memproses data ini secara aktif.<br><br>Anda masuk dalam <b>Mode Pantau</b> (tombol simpan disembunyikan) untuk mencegah tabrakan data. Mohon tunggu, layar Anda akan dimuat ulang otomatis begitu proses tersebut selesai.',
             icon: 'warning',
             confirmButtonText: 'Baik, Saya Mengerti',
             confirmButtonColor: '#4f46e5',
@@ -1031,10 +1602,10 @@ if(isset($_POST['update_proses'])) {
 <?php if($msg): ?>
 <script>
     document.addEventListener('DOMContentLoaded', function() {
-        localStorage.removeItem('draft_proses_<?php echo $id_permohonan; ?>');
+        if (<?php echo json_encode($msg_type === 'success'); ?>) { localStorage.removeItem('draft_proses_<?php echo $id_permohonan; ?>'); }
         Swal.fire({
-            icon: 'success',
-            title: '<span style="font-size: 1.4rem; font-weight: 800; color: #10b981;">Berhasil!</span>',
+            icon: <?php echo json_encode($msg_type === 'success' ? 'success' : ($msg_type === 'warning' ? 'warning' : 'error')); ?>,
+            title: '<span style="font-size: 1.4rem; font-weight: 800; color: <?php echo $msg_type === 'success' ? '#10b981' : '#f59e0b'; ?>;">' + <?php echo json_encode($msg_type === 'success' ? 'Berhasil!' : 'Periksa Kembali'); ?> + '</span>',
             html: '<span style="font-size: 1.05rem; color: var(--muted);"><?php echo addslashes(e($msg)); ?></span>',
             showConfirmButton: false,
             timer: 3000,
@@ -1044,12 +1615,16 @@ if(isset($_POST['update_proses'])) {
             padding: '2rem',
             background: 'var(--surface-2)',
             backdrop: 'rgba(15, 23, 42, 0.65)',
+            showClass: { popup: 'swal2-show' },
+            hideClass: { popup: 'swal2-hide' },
             customClass: {
-                popup: 'glass-card border-0 rounded-4 shadow-lg'
+                popup: 'monika-success-popup glass-card border-0 rounded-4 shadow-lg'
             }
         });
     });
 </script>
 <?php endif; ?>
+
+<script src="../assets/js/monika-theme-sync.js?v=2"></script>
 </body>
 </html>

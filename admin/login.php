@@ -11,8 +11,25 @@ session_set_cookie_params([
 ]);
 session_start();
 require_once '../config/database.php';
+require_once '_role_auth.php';
+try { monika_role_patch($conn); } catch (Throwable $e) { http_response_code(500); exit('Database role belum dapat disiapkan. Periksa izin ALTER TABLE.'); }
 
-if (isset($_SESSION['admin_logged_in'])) { header("Location: dashboard.php"); exit(); }
+// Sesi lama juga wajib diverifikasi terhadap status akun terbaru di database.
+if (!empty($_SESSION['admin_logged_in'])) {
+    if (function_exists('monika_account_is_active') && monika_account_is_active($conn, (int)($_SESSION['admin_id'] ?? 0))) {
+        $roleSesi = strtolower(trim((string)($_SESSION['role'] ?? '')));
+        header('Location: dashboard.php');
+        exit();
+    }
+    $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $cookie = session_get_cookie_params();
+        setcookie(session_name(), '', time() - 42000, $cookie['path'], $cookie['domain'], $cookie['secure'], $cookie['httponly']);
+    }
+    session_destroy();
+    header("Location: login.php?nonaktif=1");
+    exit();
+}
 
 /* ---------------- Pengaturan ---------------- */
 $MAX_PERCOBAAN   = 5;    // jumlah gagal sebelum dikunci
@@ -33,6 +50,14 @@ $sisa_kunci = 0;
 
 if (isset($_GET['logout'])) { $info = "Anda berhasil keluar. Sampai jumpa!"; }
 if (isset($_GET['expired'])) { $info = "Sesi Anda berakhir. Silakan login kembali."; }
+if (isset($_GET['nonaktif'])) { $error = "Akun Anda telah dinonaktifkan. Silakan hubungi Administrator."; }
+
+// Pesan hasil login (setelah redirect) dibaca sekali saja, sehingga refresh = GET biasa tanpa peringatan kirim ulang formulir.
+if (!empty($_SESSION['flash_login']) && is_array($_SESSION['flash_login'])) {
+    $error = (string)($_SESSION['flash_login']['error'] ?? '');
+    $username_val = (string)($_SESSION['flash_login']['username'] ?? '');
+    unset($_SESSION['flash_login']);
+}
 
 // Hitung sisa waktu kunci (jika ada)
 if (!empty($_SESSION['lock_until']) && $_SESSION['lock_until'] > time()) {
@@ -62,7 +87,15 @@ if (isset($_POST['login'])) {
         mysqli_stmt_close($stmt);
 
         $valid = false;
-        if ($admin) {
+        // Akun yang sudah dihapus (dihapus_pada terisi) tidak pernah boleh login.
+        $akun_dihapus  = $admin && !empty($admin['dihapus_pada']);
+        $akun_nonaktif = $akun_dihapus || ($admin && strtolower(trim((string)($admin['status_akun'] ?? ''))) !== 'aktif');
+        if ($akun_dihapus) {
+            $error = "Akun ini sudah tidak dapat digunakan. Silakan hubungi Administrator.";
+        } elseif ($akun_nonaktif) {
+            // Jangan pernah membuat sesi untuk akun nonaktif atau status yang tidak dikenal.
+            $error = "Akun Anda telah dinonaktifkan. Silakan hubungi Administrator.";
+        } elseif ($admin) {
             $stored = $admin['password'];
             if (strpos($stored, '$2y$') === 0 || strpos($stored, '$argon') === 0) {
                 // Hash modern
@@ -84,12 +117,14 @@ if (isset($_POST['login'])) {
             session_regenerate_id(true);          // cegah session fixation
             $_SESSION['admin_logged_in'] = true;
             $_SESSION['nama_lengkap']    = $admin['nama_lengkap'];
+            $_SESSION['role'] = strtolower(trim((string)($admin['role'] ?? 'petugas')));
+            $_SESSION['admin_id'] = (int)($admin['id_admin'] ?? 0);
             $_SESSION['admin_username']  = $admin['username'];
             $_SESSION['login_fail']      = 0;
             unset($_SESSION['lock_until']);
             $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-            header("Location: dashboard.php"); exit();
-        } else {
+            header('Location: dashboard.php'); exit();
+        } elseif (!$akun_nonaktif) {
             $_SESSION['login_fail'] = ($_SESSION['login_fail'] ?? 0) + 1;
             $sisa = $MAX_PERCOBAAN - $_SESSION['login_fail'];
             if ($sisa <= 0) {
@@ -102,16 +137,22 @@ if (isset($_POST['login'])) {
             usleep(400000); // perlambat tebak-tebakan
         }
     }
+
+    // Post/Redirect/Get: login yang gagal dialihkan ke GET agar refresh tidak memunculkan "Konfirmasikan Pengiriman Ulang Formulir".
+    $_SESSION['flash_login'] = ['error' => $error, 'username' => $username_val];
+    header('Location: login.php', true, 303);
+    exit();
 }
 $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 ?>
 <!DOCTYPE html>
 <html lang="id" data-theme="light">
 <head>
+    <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow">
-    <title>Admin Login • Permohonan EICV</title>
+    <title>Portal Admin - MONIKA</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -258,6 +299,8 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         @media (max-width: 480px) { .login-card { padding: 34px 22px 28px; border-radius: 26px; } }
         @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
     </style>
+
+<link rel="stylesheet" href="../assets/css/monika-ui-standard.css?v=3">
 </head>
 <body>
     <!-- ===== LATAR DINAMIS RINGAN ===== -->
@@ -286,7 +329,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
         <div class="login-card text-center <?php echo $error ? 'shake' : ''; ?>" id="card">
             <div class="lock-icon"><i class="bi bi-shield-lock-fill"></i></div>
             <h1 class="title">Portal <span class="text-grad">Admin</span></h1>
-            <p class="subtitle mb-4">Masuk untuk mengelola permohonan EICV</p>
+            <p class="subtitle mb-4">Masuk untuk mengelola permohonan</p>
 
             <?php if ($error): ?>
                 <div class="msg err" role="alert"><i class="bi bi-exclamation-octagon-fill fs-5"></i><span><?php echo $h($error); ?></span></div>
@@ -448,5 +491,7 @@ $h = fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
     document.addEventListener('visibilitychange', () => { cancelAnimationFrame(raf); if (!document.hidden) raf = requestAnimationFrame(loop); });
 })();
 </script>
+
+<script src="../assets/js/monika-theme-sync.js?v=2"></script>
 </body>
 </html>

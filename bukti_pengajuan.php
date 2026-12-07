@@ -8,7 +8,7 @@ date_default_timezone_set('Asia/Makassar');
 
 /* ---------------- Pengaturan ---------------- */
 $NAMA_INSTANSI = 'Balai Kekarantinaan Kesehatan Kelas I Banjarmasin';
-$NAMA_SISTEM   = 'MONIKA e-ICV';
+$NAMA_SISTEM   = 'MONIKA';
 
 /* ---------------- Ambil data ---------------- */
 $kode = isset($_GET['kode']) ? trim($_GET['kode']) : '';
@@ -333,7 +333,7 @@ foreach ($BAGIAN as $judul => $baris) {
 $y += 2;
 // Hitung bungkus kata dinamis agar tidak keluar kotak
 $max_lebar_catatan = $CW - 24; 
-$baris1 = $pdf->wrap('1. Dokumen ini adalah bukti penerimaan data permohonan, bukan persetujuan atau penerbitan izin.', $max_lebar_catatan, 8.2, false);
+$baris1 = $pdf->wrap('1. Dokumen ini adalah bukti pengajuan permohonan, bukan bukti persetujuan atau bukti penerbitan.', $max_lebar_catatan, 8.2, false);
 
 $total_baris = count($baris1);
 $tinggi_kotak = 18 + ($total_baris * 9); // Hitung tinggi kotak secara dinamis

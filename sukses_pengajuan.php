@@ -1,20 +1,62 @@
 <?php
 // sukses_pengajuan.php
-include 'includes/header.php';
+require_once 'config/database.php';
 
 if (!isset($_GET['kode']) || trim($_GET['kode']) === '') {
     header("Location: index.php");
     exit();
 }
 $kode = trim($_GET['kode']);
+
+// Pastikan data permohonan masih ada di database agar pratinjau PDF tidak error 404
+$stmt = mysqli_prepare($conn, "SELECT 1 FROM permohonan WHERE kode_tracking = ? LIMIT 1");
+if ($stmt) {
+    mysqli_stmt_bind_param($stmt, "s", $kode);
+    mysqli_stmt_execute($stmt);
+    $res = mysqli_stmt_get_result($stmt);
+    $adaData = $res && mysqli_fetch_assoc($res);
+    mysqli_stmt_close($stmt);
+    if (!$adaData) {
+        header("Location: index.php");
+        exit();
+    }
+}
+
 $kode_html = htmlspecialchars($kode, ENT_QUOTES, 'UTF-8');
 $kode_url  = urlencode($kode);
+
+include 'includes/header.php';
 ?>
 
 <script>
 // Terapkan tema lebih awal (mencegah kedipan terang saat mode gelap)
 try { var __t = localStorage.getItem('eicv-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); document.documentElement.setAttribute('data-theme', __t); document.documentElement.setAttribute('data-bs-theme', __t); } catch (e) {}
 </script>
+
+<script>
+/* Posisi halaman selalu dimulai dari atas saat halaman sukses dibuka atau di-refresh. */
+(function () {
+    if ('scrollRestoration' in history) {
+        history.scrollRestoration = 'manual';
+    }
+
+    function kunciPosisiAtas() {
+        if (window.location.hash) return; // Jangan ganggu navigasi anchor yang disengaja.
+        window.scrollTo(0, 0);
+        document.documentElement.scrollTop = 0;
+        document.body.scrollTop = 0;
+    }
+
+    // Jalankan saat dokumen siap dan setelah browser memulihkan halaman dari cache.
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', kunciPosisiAtas, { once: true });
+    } else {
+        kunciPosisiAtas();
+    }
+    window.addEventListener('pageshow', kunciPosisiAtas);
+})();
+</script>
+
 <style>
 /* =========================================================
    THEME TOKENS & BASE
@@ -89,9 +131,11 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 @keyframes rise { from { opacity: 0; transform: translateY(40px) scale(.97); } to { opacity: 1; transform: none; } }
 
 /* Logo Instansi di Web UI */
-.ui-logos { display: flex; justify-content: center; align-items: center; gap: 16px; margin-bottom: 24px; animation: rise 0.6s ease-out; }
-.ui-logos img { height: 52px; width: auto; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,0.05)); }
-[data-theme="dark"] .ui-logos img { filter: drop-shadow(0 4px 6px rgba(255,255,255,0.05)); }
+.ui-logos { display: flex; justify-content: center; align-items: center; gap: 22px; margin: -12px 0 14px; animation: rise 0.6s ease-out; }
+.ui-logos img { height: 125px; width: auto; object-fit: contain; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.08)); transition: transform .25s ease; }
+.ui-logos img:first-child { height: 165px; margin: -18px 0; }
+.ui-logos img:hover { transform: scale(1.04); }
+[data-theme="dark"] .ui-logos img { filter: drop-shadow(0 0 1.5px rgba(255,255,255,.85)) drop-shadow(0 6px 14px rgba(255,255,255,.12)); }
 
 /* Centang animasi */
 .check-wrap { width: 110px; height: 110px; margin: 0 auto 22px; position: relative; }
@@ -169,7 +213,13 @@ h1.title { font-weight: 800; letter-spacing: -.8px; font-size: clamp(1.8rem,5vw,
 .toast-mini { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%,120px); background: var(--text); color: var(--bg); padding: 12px 22px; border-radius: 100px; font-weight: 600; transition: .4s; z-index: 3000; max-width: 90vw; text-align: center; }
 .toast-mini.show { transform: translate(-50%,0); }
 
-@media (max-width: 480px) { .success-card { padding: 36px 20px 28px; } .next-steps { gap: 6px; } }
+@media (max-width: 480px) {
+    .success-card { padding: 36px 20px 28px; }
+    .next-steps { gap: 6px; }
+    .ui-logos { gap: 14px; margin: -6px 0 12px; }
+    .ui-logos img { height: 95px; }
+    .ui-logos img:first-child { height: 125px; margin: -12px 0; }
+}
 @media print {
     .bg-aurora, .theme-btn, .main-actions, .export-box, #confetti, .copy-main, .toast-mini { display: none !important; }
     body { background: #fff !important; color: #000; } .success-card { box-shadow: none; backdrop-filter: none; border: 1px solid #ccc; }
@@ -182,6 +232,165 @@ h1.title { font-weight: 800; letter-spacing: -.8px; font-size: clamp(1.8rem,5vw,
 html body .soft { color: var(--muted) !important; }
 .text-muted, .text-secondary, .text-body-secondary { color: var(--muted) !important; }
 footer, footer p, footer small, footer span, footer a { color: var(--muted) !important; }
+
+/* Perbaikan khusus animasi centang: confetti tetap menggunakan versi asli. */
+.check-wrap {
+    isolation: isolate;
+}
+.check-wrap::before,
+.check-wrap::after {
+    background: rgba(16, 185, 129, .18);
+    opacity: 0;
+    animation: checkRippleSoft 2.6s ease-out infinite;
+}
+.check-wrap::after {
+    animation-delay: 1.3s;
+}
+@keyframes checkRippleSoft {
+    0%   { transform: scale(.88); opacity: 0; }
+    18%  { opacity: .42; }
+    100% { transform: scale(1.55); opacity: 0; }
+}
+.check-wrap svg {
+    overflow: visible;
+    filter: drop-shadow(0 7px 13px rgba(16, 185, 129, .24));
+}
+.check-fill {
+    fill: var(--ok);
+    opacity: 0;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: greenCirclePop .52s cubic-bezier(.2, .85, .3, 1.2) .12s forwards;
+}
+.check-circle {
+    fill: none;
+    stroke: rgba(255,255,255,.92);
+    stroke-width: 3.5;
+    stroke-dasharray: 314;
+    stroke-dashoffset: 314;
+    transform: rotate(-90deg);
+    transform-origin: center;
+    animation: greenCircleOutline .72s cubic-bezier(.65, 0, .35, 1) .08s forwards;
+}
+.check-mark {
+    fill: none;
+    stroke: #fff;
+    stroke-width: 7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 60;
+    stroke-dashoffset: 60;
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: checkMarkPop .58s cubic-bezier(.2, .9, .25, 1.25) .55s forwards;
+}
+@keyframes greenCirclePop {
+    0%   { opacity: 0; transform: scale(.72); }
+    72%  { opacity: 1; transform: scale(1.07); }
+    100% { opacity: 1; transform: scale(1); }
+}
+@keyframes greenCircleOutline {
+    to { stroke-dashoffset: 0; }
+}
+@keyframes checkMarkPop {
+    0%   { opacity: 0; stroke-dashoffset: 60; transform: scale(.78); }
+    72%  { opacity: 1; stroke-dashoffset: 0; transform: scale(1.12); }
+    100% { opacity: 1; stroke-dashoffset: 0; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .check-fill { opacity: 1; transform: none; animation: none !important; }
+    .check-circle, .check-mark { stroke-dashoffset: 0; animation: none !important; }
+    .check-wrap::before, .check-wrap::after { animation: none !important; }
+}
+
+</style>
+
+
+<style>
+/* LATAR HALAMAN MONIKA - identik dengan index.php */
+.bg-aurora {
+    position: fixed; inset: 0; z-index: -3;
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .30) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .26) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(52, 211, 153, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(244, 114, 182, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+[data-theme="dark"] .bg-aurora {
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .38) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .28) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(16, 185, 129, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(236, 72, 153, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+.bg-fade { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 38%, transparent 35%, var(--bg) 110%); opacity: .35; }
+.scroll-progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--grad); z-index: 2000; }
+
+.bg-waves { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; z-index: -2; pointer-events: none; overflow: hidden; contain: strict; }
+.bg-waves svg { position: absolute; left: 0; bottom: 0; width: 200%; height: 100%; will-change: transform; }
+.bg-waves .w1 { animation: waveX 26s linear infinite; }
+.bg-waves .w2 { animation: waveX 38s linear infinite reverse; opacity: .8; }
+@keyframes waveX { to { transform: translateX(-50%); } }
+
+/* 1. Garis kontur topografi */
+.contour { position: fixed; inset: -4%; z-index: -3; pointer-events: none; opacity: .9;
+    -webkit-mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+            mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+    animation: contourDrift 70s ease-in-out infinite alternate; will-change: transform; }
+.contour svg { width: 100%; height: 100%; display: block; }
+.contour path { fill: none; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.contour .c-a path { stroke: rgba(99, 102, 241, .20); }
+.contour .c-b path { stroke: rgba(6, 182, 212, .20); }
+[data-theme="dark"] .contour .c-a path { stroke: rgba(165, 180, 252, .16); }
+[data-theme="dark"] .contour .c-b path { stroke: rgba(125, 211, 252, .15); }
+@keyframes contourDrift { to { transform: translate3d(-14px, 12px, 0); } }
+
+/* 2. Bola cahaya lembut */
+.orb { position: fixed; border-radius: 50%; z-index: -3; pointer-events: none; will-change: transform; }
+.orb.o1 { width: 46vmax; height: 46vmax; left: -16vmax; top: 18vh; background: radial-gradient(circle, rgba(99, 102, 241, .15), transparent 65%); animation: orbA 30s ease-in-out infinite alternate; }
+.orb.o2 { width: 42vmax; height: 42vmax; right: -14vmax; top: -12vmax; background: radial-gradient(circle, rgba(6, 182, 212, .17), transparent 65%); animation: orbB 34s ease-in-out infinite alternate; }
+[data-theme="dark"] .orb.o1 { background: radial-gradient(circle, rgba(99, 102, 241, .25), transparent 65%); }
+[data-theme="dark"] .orb.o2 { background: radial-gradient(circle, rgba(6, 182, 212, .22), transparent 65%); }
+@keyframes orbA { to { transform: translate3d(7vw, 8vh, 0) scale(1.08); } }
+@keyframes orbB { to { transform: translate3d(-7vw, 10vh, 0) scale(1.07); } }
+
+/* 3. Sapuan cahaya diagonal */
+.sweep { position: fixed; top: -20%; left: -40%; width: 38vw; height: 140%; z-index: -2; pointer-events: none; will-change: transform;
+    background: linear-gradient(100deg, transparent, rgba(99, 102, 241, .07), rgba(6, 182, 212, .06), transparent);
+    transform: translateX(0) skewX(-18deg); animation: sweepX 22s ease-in-out infinite; }
+[data-theme="dark"] .sweep { background: linear-gradient(100deg, transparent, rgba(165, 180, 252, .06), rgba(125, 211, 252, .05), transparent); }
+@keyframes sweepX { 0% { transform: translateX(0) skewX(-18deg); } 55%, 100% { transform: translateX(420%) skewX(-18deg); } }
+
+/* 4. Titik jaringan tipis */
+#netCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+
+@media (max-width: 600px) { .orb.o2, .sweep { display: none; } .contour { opacity: .7; } }
+@media print { .contour, .orb, .sweep, #netCanvas { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { .contour, .orb, .sweep { animation: none !important; } }
+
+/* Keterbacaan khusus kode tracking di kedua tema */
+.code-value, .code-pill span, #kodeText { overflow-wrap: anywhere; }
+[data-theme="dark"] .code-box {
+    background: linear-gradient(135deg, rgba(99, 102, 241, .22), rgba(6, 182, 212, .12));
+    border-color: #a5b4fc;
+}
+[data-theme="dark"] .code-box .code-label { color: #cbd5e1; }
+[data-theme="dark"] .code-box .code-value { color: #c7d2fe; }
+[data-theme="dark"] .code-pill {
+    color: #c7d2fe;
+    border-color: #a5b4fc;
+    background: rgba(99, 102, 241, .15);
+}
+.code-pill { max-width: 100%; }
+[data-theme="dark"] .recent button.chip { border-color: rgba(165,180,252,.3); }
+@media print {
+    .contour, .orb, .sweep, #netCanvas, .bg-waves, .bg-fade { display: none !important; }
+}
 </style>
 
 <!-- ===== LATAR BELAKANG ===== -->
@@ -193,6 +402,11 @@ footer, footer p, footer small, footer span, footer a { color: var(--muted) !imp
         <path fill="url(#wg1)" d="M0 140 C 150 100 350 190 600 140 S 1050 90 1200 140 S 1550 190 1800 140 S 2250 90 2400 140 V200 H0Z"/></svg>
 </div>
 <div class="bg-fade"></div>
+<div class="orb o1" aria-hidden="true"></div>
+<div class="orb o2" aria-hidden="true"></div>
+<div class="contour" id="contour" aria-hidden="true"></div>
+<div class="sweep" aria-hidden="true"></div>
+<canvas id="netCanvas" aria-hidden="true"></canvas>
 
 <canvas id="confetti"></canvas>
 
@@ -201,7 +415,7 @@ footer, footer p, footer small, footer span, footer a { color: var(--muted) !imp
 <div class="wrap">
     <div class="success-card">
 
-        <!-- LOGO INSTANSI DITAMBAHKAN DI SINI -->
+        <!-- LOGO INSTANSI -->
         <div class="ui-logos">
             <img src="assets/images/logo_bkk.webp" alt="Logo BKK Banjarmasin">
             <img src="assets/images/logo_karantina.webp" alt="Logo Karantina">
@@ -263,7 +477,6 @@ footer, footer p, footer small, footer span, footer a { color: var(--muted) !imp
                 <a href="bukti_pengajuan.php?kode=<?php echo $kode_url; ?>" target="_blank" rel="noopener" class="btn-ghost"><i class="bi bi-box-arrow-up-right"></i> Buka di Tab Baru</a>
             </div>
         </div>
-        <!-- Iframe ini memanggil file PDF yang sebelumnya sudah kita beri logo -->
         <iframe class="pdf-frame" id="pdfFrame" title="Bukti Pengajuan PDF" data-src="bukti_pengajuan.php?kode=<?php echo $kode_url; ?>#view=FitH"></iframe>
         <div class="pdf-note"><i class="bi bi-info-circle"></i> Pratinjau PDF tersedia di layar yang lebih besar. Gunakan tombol Export PDF pada kartu di atas.</div>
     </div>
@@ -312,13 +525,13 @@ footer, footer p, footer small, footer span, footer a { color: var(--muted) !imp
         const cv = $('#confetti'), ctx = cv.getContext('2d');
         const resize = () => { cv.width = innerWidth; cv.height = innerHeight; }; resize(); addEventListener('resize', resize);
         const colors = ['#6366f1', '#06b6d4', '#34d399', '#f472b6', '#fb923c', '#fde047'];
-        const ps = Array.from({ length: 150 }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .6, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: colors[Math.random() * colors.length | 0], vy: 2 + Math.random() * 4, vx: -2 + Math.random() * 4, r: Math.random() * 6, vr: -.2 + Math.random() * .4 }));
+        const ps = Array.from({ length: (innerWidth <= 768 ? 45 : 80) }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .6, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: colors[Math.random() * colors.length | 0], vy: 2 + Math.random() * 4, vx: -2 + Math.random() * 4, r: Math.random() * 6, vr: -.2 + Math.random() * .4 }));
         const t0 = performance.now();
         setTimeout(function () {
             (function frame(t) {
                 ctx.clearRect(0, 0, cv.width, cv.height);
                 ps.forEach(p => { p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); });
-                if (t - t0 < 5200) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
+                if (t - t0 < 3200) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
             })(performance.now());
         }, 600);
     }
@@ -327,9 +540,25 @@ footer, footer p, footer small, footer span, footer a { color: var(--muted) !imp
 
     /* Bukti PDF muncul otomatis setelah animasi UI (kurang lebih 1.1 detik) */
     const pc = $('#pdfCard'), fr = $('#pdfFrame');
-    setTimeout(function () { pc.classList.add('show'); fr.src = fr.dataset.src; }, 1100);
+    let pdfLoaded = false;
+    function loadPreviewIfNeeded() {
+        if (pdfLoaded || document.hidden || window.innerWidth <= 768) return;
+        const box = pc.getBoundingClientRect();
+        if (box.top > innerHeight + 320 || box.bottom < -100) return;
+        fr.src = fr.dataset.src;
+        pdfLoaded = true;
+    }
+    setTimeout(function () { pc.classList.add('show'); loadPreviewIfNeeded(); }, 1100);
+    const previewWatcher = 'IntersectionObserver' in window
+        ? new IntersectionObserver(() => loadPreviewIfNeeded(), { rootMargin: '320px 0px' })
+        : null;
+    if (previewWatcher) previewWatcher.observe(pc);
+    else addEventListener('scroll', loadPreviewIfNeeded, { passive: true });
+    addEventListener('resize', loadPreviewIfNeeded, { passive: true });
+    document.addEventListener('visibilitychange', loadPreviewIfNeeded);
 
 })();
 </script>
 
+<script defer src="assets/js/monika-background-lite.js?v=1"></script>
 <?php include 'includes/footer.php'; ?>

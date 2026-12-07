@@ -3,6 +3,10 @@
 session_start();
 date_default_timezone_set('Asia/Makassar');   
 require_once '../config/database.php';
+require_once '_role_auth.php';
+try { monika_role_patch($conn); } catch (Throwable $e) { http_response_code(500); exit('Database role belum siap.'); }
+monika_require_roles(['admin','petugas','arsiparis']);
+$MONIKA_ROLE = monika_role();
 if (empty($_SESSION['csrf_hapus'])) $_SESSION['csrf_hapus'] = bin2hex(random_bytes(32));
 function e($v) { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 
@@ -36,6 +40,22 @@ function kunci_lain($row, $me) {
     return null;
 }
 
+
+// Catatan tampil hanya di bawah tombol Aksi, tanpa menambah kolom tabel.
+function catatan_di_bawah_aksi($row, $bolehEdit = false) {
+    if (monika_role() === 'arsiparis') return '';
+    $catatan = trim((string)($row['catatan_admin'] ?? ''));
+    $teks = ($catatan === '') ? '-' : $catatan;
+    $judul = $catatan === '' ? 'Klik untuk menambahkan catatan' : 'Klik untuk melihat atau mengedit catatan';
+    $tombolEdit = $bolehEdit
+        ? '<button type="button" class="catatan-mini-edit" data-id="' . (int)$row['id_permohonan'] .
+          '" data-catatan="' . e($catatan) . '" title="' . e($judul) . '" aria-label="Edit catatan">' .
+          '<i class="bi bi-pencil-square" aria-hidden="true"></i></button>'
+        : '';
+    return '<div class="catatan-mini">' . $tombolEdit .
+        '<span class="catatan-mini-text">' . e($teks) . '</span></div>';
+}
+
 function badge_kunci($nk) {
     return $nk === null ? '' : '<div class="kunci-badge"><i class="bi bi-lock-fill"></i> Sedang diproses oleh <b>' . e($nk) . '</b></div>';
 }
@@ -50,6 +70,18 @@ function alasan_tolak_html($row) {
 
 // FUNGSI TOMBOL AKSI: MENGUNCI/MENGHILANGKAN PROSES & MENAMPILKAN LIHAT (MODAL)/UNDUH SAAT SELESAI
 function tombol_proses($row, $nk) {
+    if (monika_role() === 'arsiparis') {
+        $id_arsip = (int)($row['id_permohonan'] ?? 0);
+        if ($id_arsip > 0) {
+            $url_arsip = 'arsip_file.php?id=' . $id_arsip . '&mode=inline';
+            $url_unduh_arsip = 'arsip_file.php?id=' . $id_arsip . '&mode=download';
+            return '<div class="d-flex align-items-center justify-content-center gap-1">
+                <button type="button" class="btn btn-sm btn-outline-primary rounded-pill px-3 py-2 fw-semibold btn-lihat-pdf" data-pdf-url="' . e($url_arsip) . '" title="Lihat dokumen arsip"><i class="bi bi-eye-fill me-1"></i>Lihat Berkas</button>
+                <a href="' . e($url_unduh_arsip) . '" class="btn btn-sm text-white rounded-pill px-3 py-2 fw-semibold" style="background-color:#10b981;border:none;" title="Unduh dokumen arsip"><i class="bi bi-cloud-download-fill me-1"></i>Unduh</a>
+            </div>';
+        }
+        return '<span class="badge bg-light text-muted border rounded-pill px-3 py-2">Arsip tidak tersedia</span>';
+    }
     if (($row['status_permohonan'] ?? '') === 'Selesai') {
         $file_terbitan = $row['file_terbitan'] ?? '';
         if (!empty($file_terbitan)) {
@@ -113,7 +145,7 @@ function bangun_query($conn, $search_raw, $bulan_int, $tahun_int, $klinik = "") 
         foreach (preg_split('/\s+/', $search_raw) as $kata) {
             if ($kata === '') continue;
             $s = mysqli_real_escape_string($conn, addcslashes($kata, '%_'));
-            $q .= " AND (nama_klinik LIKE '%$s%' OR nama_pemohon LIKE '%$s%' OR kode_tracking LIKE '%$s%' OR $indo_date_expr LIKE '%$s%')";
+            $q .= " AND (nama_klinik LIKE '%$s%' OR nama_pemohon LIKE '%$s%' OR kode_tracking LIKE '%$s%' OR nama_kabupaten LIKE '%$s%' OR status_permohonan LIKE '%$s%' OR CAST(jumlah_permintaan AS CHAR) LIKE '%$s%' OR $indo_date_expr LIKE '%$s%')";
         }
     }
     if ($bulan_int) $q .= " AND MONTH(tanggal_permohonan) = " . (int)$bulan_int;
@@ -122,7 +154,7 @@ function bangun_query($conn, $search_raw, $bulan_int, $tahun_int, $klinik = "") 
         $k = mysqli_real_escape_string($conn, $klinik);
         $q .= " AND nama_klinik = '$k'";
     }
-    return $q . " ORDER BY id_permohonan DESC";
+    return $q . " ORDER BY tanggal_permohonan DESC, id_permohonan DESC";
 }
 
 function data_grafik($conn, $bulan_int, $tahun_int, $klinik = "") {
@@ -224,9 +256,38 @@ function riwayat_tambah($conn, $aktor, $akun, $aksi, $id, $kode, $klinik, $detai
     } catch (Throwable $t) {}
 }
 function aktor_sekarang() {
-    $p = isset($_COOKIE['eicv_petugas']) ? trim(preg_replace('/\s+/u', ' ', (string)$_COOKIE['eicv_petugas'])) : '';
-    if ($p === '') $p = (string)($_SESSION['nama_lengkap'] ?? 'Admin');
-    return mb_substr($p, 0, 40);
+    // Identitas Admin selalu ditampilkan sebagai Administrator Utama.
+    // Jangan gunakan cookie eicv_petugas untuk Admin karena dapat berisi username/nama sesi lama.
+    $role = strtolower(trim((string)($_SESSION['role'] ?? '')));
+    if (in_array($role, ['admin', 'superadmin'], true)) {
+        return 'Administrator Utama';
+    }
+
+    // Petugas menggunakan nama lengkap resmi dari tabel akun.
+    $p = '';
+    $username = trim((string)($_SESSION['admin_username'] ?? ''));
+    if ($username !== '') {
+        global $conn;
+        if ($conn instanceof mysqli) {
+            $st = mysqli_prepare($conn, "SELECT nama_lengkap FROM admin WHERE username = ? LIMIT 1");
+            if ($st) {
+                mysqli_stmt_bind_param($st, 's', $username);
+                if (mysqli_stmt_execute($st)) {
+                    $rs = mysqli_stmt_get_result($st);
+                    if ($rs && ($row = mysqli_fetch_assoc($rs))) {
+                        $p = trim((string)($row['nama_lengkap'] ?? ''));
+                    }
+                }
+                mysqli_stmt_close($st);
+            }
+        }
+    }
+    if ($p === '') $p = trim((string)($_SESSION['nama_lengkap'] ?? ''));
+    if ($p === '' && isset($_COOKIE['eicv_petugas'])) {
+        $p = trim(preg_replace('/\s+/u', ' ', (string)$_COOKIE['eicv_petugas']));
+    }
+    if ($p === '') $p = 'Petugas';
+    return mb_substr($p, 0, 100);
 }
 function trigger_riwayat_aktif($conn) {
     try {
@@ -235,6 +296,62 @@ function trigger_riwayat_aktif($conn) {
     } catch (Throwable $t) { return false; }
 }
 if (isset($_SESSION['admin_logged_in'])) pastikan_riwayat($conn);
+// Kolom catatan khusus admin (dijalankan sekali per sesi, tidak mengubah data lama).
+if (!empty($_SESSION['admin_logged_in']) && empty($_SESSION['kolom_catatan_internal_ok'])) {
+    try {
+        $cek_catatan = mysqli_query($conn, "SHOW COLUMNS FROM permohonan LIKE 'catatan_admin'");
+        if ($cek_catatan && mysqli_num_rows($cek_catatan) === 0) {
+            mysqli_query($conn, "ALTER TABLE permohonan ADD COLUMN catatan_admin TEXT NULL");
+        }
+        $cek_catatan = mysqli_query($conn, "SHOW COLUMNS FROM permohonan LIKE 'catatan_admin'");
+        if ($cek_catatan && mysqli_num_rows($cek_catatan) > 0) $_SESSION['kolom_catatan_internal_ok'] = true;
+    } catch (Throwable $ex) { /* SQL manual tersedia di ZIP jika izin ALTER tidak tersedia */ }
+}
+
+
+
+// Simpan catatan dari popup Dashboard. Tidak mengeksekusi alur permohonan atau PDF.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['aksi'] ?? '') === 'simpan_catatan') {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    $balas = function ($ok, $pesan) {
+        echo json_encode(['ok' => $ok, 'pesan' => $pesan], JSON_UNESCAPED_UNICODE);
+        exit();
+    };
+    if (empty($_SESSION['admin_logged_in'])) { http_response_code(401); $balas(false, 'Silakan login kembali.'); }
+    if (!in_array(monika_role(), ['admin', 'petugas'], true)) { http_response_code(403); $balas(false, 'Akun tidak memiliki hak untuk mengubah catatan.'); }
+    if (!hash_equals((string)$_SESSION['csrf_hapus'], (string)($_POST['csrf'] ?? ''))) {
+        http_response_code(403); $balas(false, 'Sesi formulir tidak valid. Muat ulang halaman.');
+    }
+    $id_cat = filter_var($_POST['id_permohonan'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    $isi_cat = trim((string)($_POST['catatan_admin'] ?? ''));
+    if (!$id_cat) $balas(false, 'Permohonan tidak valid.');
+    if (mb_strlen($isi_cat, 'UTF-8') > 2000) $balas(false, 'Catatan maksimal 2000 karakter.');
+    try {
+        $cek_lock = mysqli_prepare($conn, 'SELECT session_lock, waktu_lock FROM permohonan WHERE id_permohonan = ? LIMIT 1');
+        if (!$cek_lock) throw new RuntimeException('Database tidak siap.');
+        mysqli_stmt_bind_param($cek_lock, 'i', $id_cat);
+        mysqli_stmt_execute($cek_lock);
+        $rs_lock = mysqli_stmt_get_result($cek_lock);
+        $row_lock = $rs_lock ? mysqli_fetch_assoc($rs_lock) : null;
+        mysqli_stmt_close($cek_lock);
+        if (!$row_lock) $balas(false, 'Permohonan tidak ditemukan.');
+        $ses_lain = trim((string)($row_lock['session_lock'] ?? ''));
+        $waktu_lain = (string)($row_lock['waktu_lock'] ?? '');
+        if ($ses_lain !== '' && $ses_lain !== session_id() && $waktu_lain !== '' && time() - strtotime($waktu_lain) <= 5) {
+            $balas(false, 'Permohonan sedang dibuka oleh admin lain. Coba beberapa saat lagi.');
+        }
+        $st_cat = mysqli_prepare($conn, 'UPDATE permohonan SET catatan_admin = ? WHERE id_permohonan = ?');
+        if (!$st_cat) throw new RuntimeException('Kolom catatan belum tersedia.');
+        mysqli_stmt_bind_param($st_cat, 'si', $isi_cat, $id_cat);
+        if (!mysqli_stmt_execute($st_cat)) throw new RuntimeException('Gagal menyimpan ke database.');
+        mysqli_stmt_close($st_cat);
+        $balas(true, 'Catatan berhasil disimpan.');
+    } catch (Throwable $ex) {
+        http_response_code(500);
+        $balas(false, 'Gagal menyimpan catatan. Periksa kolom catatan_admin pada database.');
+    }
+}
 
 // --- POST: catat penghapusan & ganti username / password ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi']) && in_array($_POST['aksi'], ['log_hapus', 'ganti_akun'], true)) {
@@ -245,6 +362,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['aksi']) && in_array($
     $akun_now = (string)($_SESSION['admin_username'] ?? '');
 
     if ($_POST['aksi'] === 'log_hapus') {
+        if (!monika_is_admin()) { http_response_code(403); echo '{"ok":false,"pesan":"Hanya Admin yang dapat mencatat penghapusan permohonan."}'; exit(); }
         $ids = array_values(array_unique(array_filter(array_map('intval', (array)($_POST['ids'] ?? [])), function ($v) { return $v > 0; })));
         if ($ids) {
             $in = implode(',', $ids);
@@ -369,7 +487,7 @@ if (isset($_GET['ajax'])) {
         $rp = mysqli_query($conn, "SELECT YEAR(tanggal_permohonan) AS y, MONTH(tanggal_permohonan) AS m, COUNT(*) AS c FROM permohonan WHERE tanggal_permohonan IS NOT NULL GROUP BY y, m ORDER BY y DESC, m DESC");
         while ($rp && ($r = mysqli_fetch_assoc($rp))) { if ($r['y'] !== null) $per[(int)$r['y']][] = [(int)$r['m'], (int)$r['c']]; }
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['sig' => hash_final($ctx), 'total' => $total, 'periode' => (object)$per, 'grafik' => data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik)]);
+        echo json_encode(['sig' => hash_final($ctx), 'total' => $total, 'periode' => (object)$per, 'grafik' => data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik), 'now' => ['bulan' => date('m'), 'tahun' => date('Y')]]);
         exit();
     }
 
@@ -386,7 +504,7 @@ if (isset($_GET['ajax'])) {
             $nk = kunci_lain($row, $me);
 
             $html .= '<tr class="data-row" data-status="'.e($lbl).'" data-tgl="'.e(substr((string)$row['tanggal_permohonan'], 0, 10)).'" data-kunci="'.e($nk ?? '').'">
-                <td class="ps-4 text-center"><input type="checkbox" class="form-check-input cek cek-row" value="'.(int)$row['id_permohonan'].'"></td>
+                '.(monika_is_admin() ? '<td class="ps-4 text-center"><input type="checkbox" class="form-check-input cek cek-row" value="'.(int)$row['id_permohonan'].'"></td>' : '').'
                 <td class="text-center fw-bold soft small row-no">'.$no.'</td>
                 <td class="fw-semibold soft small">'.e($tgl_indo).'</td>
                 <td><span class="code-pill">'.e($row['kode_tracking']).'</span></td>
@@ -397,7 +515,7 @@ if (isset($_GET['ajax'])) {
                 <td><span class="fw-semibold ink">'.(!empty($row['nama_kabupaten']) ? e($row['nama_kabupaten']) : '-').'</span></td>
                 <td class="text-center"><span class="num">'.e($row['jumlah_permintaan']).'</span></td>
                 <td><span class="badge badge-status '.$cls.'">'.e($lbl).'</span>'.alasan_tolak_html($row).'</td>
-                <td class="text-center pe-4">'.tombol_proses($row, $nk).'</td>
+                <td class="text-center pe-4"><div class="aksi-cell"><div class="aksi-main">'.tombol_proses($row, $nk).'</div>'.catatan_di_bawah_aksi($row, true).'</div></td>
             </tr>';
         }
     } else {
@@ -464,7 +582,7 @@ if ($filter_klinik !== '') $label_tabel .= ' · ' . e($filter_klinik);
 $bln_ini = (int)date('n'); $thn_ini = (int)date('Y');
 $tahun_tampil = $tahun_int ?: $thn_ini;
 $bulan_nav    = $bulan_int ?: $bln_ini;
-$tahun_min    = $daftar_tahun ? min(min($daftar_tahun), $thn_ini) : $thn_ini;
+$tahun_min    = 2000; // Batas navigasi agar tahun-tahun sebelumnya tetap dapat dibuka meskipun belum ada data.
 $cnt_bulan = [];
 foreach (($periode[$tahun_tampil] ?? []) as [$m, $c]) { $cnt_bulan[$m] = $c; }
 $bln_pendek = [1 => 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -475,9 +593,10 @@ $grafik = data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik);
 <!DOCTYPE html>
 <html lang="id" data-theme="light" data-bs-theme="light">
 <head>
+    <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard Eksekutif - Admin Panel</title>
+    <title>Dashboard - MONIKA</title>
     <script>
         (function () {
             var t = 'light';
@@ -529,8 +648,6 @@ $grafik = data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik);
         .btn-logout-merah:hover { background-color: #dc2626 !important; color: #ffffff !important; transform: translateY(-2px); box-shadow: 0 6px 15px rgba(239, 68, 68, 0.4); }
         .theme-btn { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); display: grid; place-items: center; transition: .25s; }
         .theme-btn:hover { transform: rotate(18deg) scale(1.06); }
-        [data-theme="light"] .theme-btn .bi-sun-fill { display: none; }
-        [data-theme="dark"]  .theme-btn .bi-moon-stars-fill { display: none; }
 
         .toolbar { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; margin-bottom: 1.5rem; }
         .search-wrapper { flex: 1 1 360px; background: var(--surface-2); border: 1.5px solid var(--border); border-radius: 35px; transition: all .3s; display: flex; align-items: center; padding: 0 14px; }
@@ -542,8 +659,25 @@ $grafik = data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik);
         .table th { background: var(--th) !important; border-bottom: 2px solid var(--border); color: var(--muted) !important; font-weight: 700; text-transform: uppercase; font-size: .75rem; letter-spacing: .05em; padding: 1rem; white-space: nowrap; }
         .table td { background: transparent !important; border-bottom: 1px solid var(--border); vertical-align: middle; padding: 1.1rem 1rem; color: var(--text); }
         .cek { width: 18px; height: 18px; cursor: pointer; accent-color: #dc2626; }
-        .btn-hapus { display:none; background: linear-gradient(135deg,#ef4444,#b91c1c); border:0; }
-        .btn-hapus.show { display:inline-flex; }
+        .btn-hapus {
+            display:none;
+            background: linear-gradient(135deg,#ef4444 0%,#dc2626 55%,#b91c1c 100%) !important;
+            background-color:#dc2626 !important;
+            background-image:linear-gradient(135deg,#ef4444 0%,#dc2626 55%,#b91c1c 100%) !important;
+            color:#fff !important;
+            border:1px solid #b91c1c !important;
+        }
+        .btn-hapus:hover,
+        .btn-hapus:focus,
+        .btn-hapus:active,
+        .btn-hapus.show {
+            background:linear-gradient(135deg,#dc2626 0%,#b91c1c 100%) !important;
+            background-color:#b91c1c !important;
+            background-image:linear-gradient(135deg,#dc2626 0%,#b91c1c 100%) !important;
+            color:#fff !important;
+            border-color:#991b1b !important;
+        }
+        .btn-hapus.show { display:inline-flex !important; }
         /* Tombol hapus: melayang di tengah layar, ukuran sama dengan tombol "Ya, Hapus" */
         .btn-hapus.show { position: fixed; left: 0; right: 0; bottom: 36px; margin: 0 auto; width: max-content; z-index: 1045;
             padding: .375rem 1.5rem !important; font-size: 1rem !important; box-shadow: 0 14px 34px -8px rgba(185,28,28,.55) !important;
@@ -553,6 +687,104 @@ $grafik = data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik);
         .data-row { transition: background .2s; }
         .data-row:hover td { background: var(--row-hover) !important; }
         .code-pill { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 5px 10px; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; font-weight: 600; white-space: nowrap; }
+
+/* Kolom Aksi: tombol dan identitas/catatan tersusun rapi dalam satu blok. */
+.data-row > td:last-child {
+    min-width: 150px;
+    text-align: center;
+    vertical-align: middle;
+}
+.aksi-cell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+}
+.aksi-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: 100%;
+}
+.aksi-main > .btn,
+.aksi-main > a,
+.aksi-main > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+.aksi-main > .d-flex {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 6px !important;
+    width: 100%;
+}
+.catatan-mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    margin: 1px auto 0;
+    padding: 2px 7px;
+    border-radius: 8px;
+    color: var(--muted);
+    text-align: center;
+    font-size: .72rem;
+    line-height: 1.35;
+}
+.catatan-mini-edit {
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    background: transparent;
+    color: var(--primary);
+    transition: background .2s, transform .2s;
+}
+.catatan-mini-edit:hover,
+.catatan-mini-edit:focus-visible {
+    background: var(--soft);
+    transform: scale(1.06);
+    outline-offset: 2px;
+}
+.catatan-mini-edit .bi { font-size: .82rem; }
+.catatan-mini-text {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 135px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+    word-break: normal;
+}
+@media (max-width: 767.98px) {
+    .data-row > td:last-child { min-width: 135px; }
+    .catatan-mini-text { max-width: 105px; }
+    .aksi-main > .btn, .aksi-main > a { padding-left: .8rem !important; padding-right: .8rem !important; }
+}
+#formCatatanMini textarea { min-height:115px; resize:vertical; background:var(--surface-2); color:var(--text); border-color:var(--border); }
+#formCatatanMini textarea:focus { border-color:var(--primary); box-shadow:0 0 0 3px rgba(99,102,241,.15); }
+#modalCatatanMini .modal-content { background:var(--surface-2); color:var(--text); border:1px solid var(--border); }
+#catatanMiniError { display:none; color:#dc2626; font-weight:600; font-size:.82rem; }
+[data-theme="dark"] #catatanMiniError { color:#fca5a5; }
+@media (max-width:767.98px) { .catatan-mini { max-width:100%; } }
         .inv-pill { display: inline-flex; align-items: center; gap: 6px; color: var(--primary); background: rgba(99,102,241,.1); border: 1px solid rgba(99,102,241,.25); border-radius: 8px; padding: 5px 10px; font-family: ui-monospace, Consolas, monospace; font-size: .78rem; font-weight: 700; white-space: nowrap; }
         .num { font-weight: 800; color: var(--primary); }
 
@@ -574,6 +806,20 @@ $grafik = data_grafik($conn, $bulan_int, $tahun_int, $filter_klinik);
         @keyframes rowUbah { 0%{background:rgba(245,158,11,.28)} 100%{background:transparent} }
         .live-toast { position:fixed; bottom:24px; right:22px; max-width:min(380px, calc(100vw - 44px)); z-index:4000; display:flex; align-items:center; gap:10px; padding:10px 16px; border-radius:16px; font-weight:700; font-size:.9rem; color:#fff; cursor:pointer; background:linear-gradient(135deg,#6366f1,#06b6d4); box-shadow:0 18px 36px -12px rgba(79,70,229,.6); transform:translateX(130%); visibility:hidden; opacity:0; pointer-events:none; transition:transform .35s cubic-bezier(.2,.8,.2,1), opacity .35s, visibility 0s .35s; }
         .live-toast.show { transform:none; visibility:visible; opacity:1; pointer-events:auto; transition:transform .35s cubic-bezier(.2,.8,.2,1), opacity .35s, visibility 0s; }
+    /* Override final untuk tombol Hapus Terpilih agar tidak mewarisi gradien biru tema. */
+    #btnHapus,
+    #btnHapus.show,
+    #btnHapus:hover,
+    #btnHapus:focus,
+    #btnHapus:active,
+    #btnHapus:focus-visible {
+        background: linear-gradient(135deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%) !important;
+        background-color: #dc2626 !important;
+        background-image: linear-gradient(135deg, #ef4444 0%, #dc2626 55%, #b91c1c 100%) !important;
+        border: 1px solid #b91c1c !important;
+        color: #fff !important;
+    }
+    #btnHapus:hover { filter: brightness(.94); }
     </style>
 <style id="efek">
 :root { --bg-2: #eaf0ff; }
@@ -601,8 +847,20 @@ html body { background-image: none; }
 .chart-title i { color: var(--primary); }
 .chart-sub { font-size: .78rem; color: var(--muted); margin: 2px 0 0; }
 .chart-total { font-size: .75rem; font-weight: 800; color: var(--primary); background: var(--soft); border: 1px solid var(--border); border-radius: 30px; padding: 4px 12px; white-space: nowrap; }
-.chart-body { position: relative; height: 270px; }
-.donut-wrap { position: relative; height: 190px; }
+/* Grafik: tinggi stabil sejak halaman dibuka, juga ketika sidebar diubah. */
+#grafikRow > div { min-width: 0; }
+.chart-body { position: relative; width: 100%; min-width: 0; height: 270px; overflow: hidden; }
+.donut-wrap { position: relative; width: 100%; min-width: 0; height: 190px; overflow: hidden; }
+.chart-body > canvas, .donut-wrap > canvas {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100%;
+}
+/* Animasi tiap batang dan putaran donat ditangani langsung oleh Chart.js.
+   Kanvas memakai dimensi stabil agar tidak tersisa potongan grafik. */
 .donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
 .donut-center b { font-size: 1.9rem; font-weight: 800; color: var(--text); line-height: 1; }
 .donut-center span { font-size: .7rem; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; margin-top: 4px; }
@@ -629,7 +887,10 @@ html body { background-image: none; }
 .kpi-info .kpi-ico { background: linear-gradient(135deg, #0ea5e9, #3b82f6); }
 .kpi-ok   .kpi-ico { background: linear-gradient(135deg, #10b981, #059669); }
 .kpi-bad  .kpi-ico { background: linear-gradient(135deg, #f87171, #dc2626); }
-.kpi-body { display: flex; flex-direction: column; min-width: 0; }
+.kpi-body { display: flex; flex-direction: column; align-items: center; justify-content: center; flex: 1; min-width: 0; text-align: center; }
+.kpi-body .kpi-label, .kpi-body .kpi-num, .kpi-body .kpi-sub { display: block; width: 100%; text-align: center; }
+.kpi-total-body { flex: 1; align-items: center; justify-content: center; text-align: center; }
+.kpi-total-body .kpi-num, .kpi-total-body .kpi-sub { width: 100%; text-align: center; }
 .kpi-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .kpi-num { font-size: 1.7rem; line-height: 1.15; font-weight: 800; color: var(--text); }
 .kpi-sub { font-size: .74rem; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -647,7 +908,8 @@ html body { background-image: none; }
 .bln-btn:hover { border-color: var(--primary); transform: translateY(-1px); color: var(--text); }
 .bln-btn .bln-count { font-size: .68rem; font-weight: 700; padding: 1px 8px; border-radius: 20px; background: var(--soft); color: var(--muted); }
 .bln-btn.kosong { color: var(--muted); font-weight: 600; }
-.bln-btn.depan { opacity: .55; }
+.bln-btn.depan { opacity: .45; pointer-events: none; cursor: not-allowed; }
+.bln-btn.depan:not(.active) { filter: grayscale(.4); }
 .bln-btn.kini::after { content: ""; position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
 .bln-btn.active { background: var(--grad); border-color: transparent; color: #fff; box-shadow: 0 8px 18px -8px rgba(79,70,229,.6); opacity: 1; }
 .bln-btn.active .bln-count { background: rgba(255,255,255,.25); color: #fff; }
@@ -698,6 +960,8 @@ body.pdf-aktif .navbar-brand > div { animation: none; }
 .marker-baru { font-size: 0.65rem; padding: 3px 8px; border-radius: 20px; margin-left: 8px; vertical-align: middle; animation: pulseBaru 2s infinite; }
 @keyframes pulseBaru { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); } 70% { box-shadow: 0 0 0 4px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
 </style>
+
+<link rel="stylesheet" href="../assets/css/monika-ui-standard.css?v=4">
 </head>
 <body>
 <div class="bg-aurora"></div>
@@ -751,30 +1015,27 @@ body.pdf-aktif .navbar-brand > div { animation: none; }
     <div class="side-scroll">
         <div class="side-sec">Menu</div>
         <a href="dashboard.php" class="side-link active" title="Dashboard"><i class="bi bi-grid-1x2-fill"></i><span>Dashboard</span></a>
+        <?php if ($MONIKA_ROLE === 'admin'): ?>
         <a href="kelola_klinik.php" class="side-link" title="Kelola Klinik"><i class="bi bi-hospital-fill"></i><span>Kelola Klinik</span></a>
+        <?php endif; ?>
+        <?php if ($MONIKA_ROLE === 'admin'): ?>
+        <a href="lampiran.php" class="side-link" title="Kelola Lampiran"><i class="bi bi-folder2-open"></i><span>Kelola Lampiran</span></a>
+        <?php endif; ?>
         <button type="button" class="side-link" id="btnRiwayat" title="Riwayat aktivitas" aria-label="Riwayat aktivitas">
             <i class="bi bi-clock-history"></i><span>Riwayat Aktivitas</span><span class="notif-badge" id="riwayatBadge" hidden>0</span>
         </button>
-        <button type="button" class="side-link" id="notifToggle" aria-haspopup="dialog" title="Notifikasi">
-            <i class="bi bi-bell-fill"></i><span>Notifikasi</span>
-            <span class="notif-badge" id="notifCount" hidden>0</span>
-        </button>
-
-        <div class="side-sec">Laporan</div>
-        <button type="button" class="side-link" data-bs-toggle="modal" data-bs-target="#modalBulanan" title="Filter &amp; Cetak Bulanan">
-            <i class="bi bi-calendar-range"></i><span>Filter &amp; Cetak Bulanan</span>
-        </button>
-        <a href="export_pdf.php?<?php echo $export_qs; ?>" id="btnExportPdf" target="_blank" class="side-link side-pdf" title="Export PDF">
-            <i class="bi bi-file-earmark-pdf-fill"></i><span>Export PDF</span>
-        </a>
-        <a href="export_excel.php?<?php echo $export_qs; ?>" id="btnExportExcel" target="_blank" class="side-link side-xls" title="Export Excel">
-            <i class="bi bi-file-earmark-excel-fill"></i><span>Export Excel</span>
-        </a>
+        <a href="laporan.php" class="side-link" title="Laporan"><i class="bi bi-file-earmark-bar-graph-fill"></i><span>Laporan</span></a>
+        <?php if (in_array($MONIKA_ROLE, ['admin', 'petugas', 'arsiparis'], true)): ?>
+        <a href="arsip_permohonan.php" class="side-link" title="Berkas Permohonan"><i class="bi bi-archive-fill"></i><span>Berkas Permohonan</span></a>
+        <?php endif; ?>
+        <?php if ($MONIKA_ROLE === 'admin'): ?>
+        <a href="target_kuota_eicv.php" class="side-link" title="Target Kuota EICV"><i class="bi bi-bullseye"></i><span>Target Kuota EICV</span></a>
+        <?php endif; ?>
+        <?php if ($MONIKA_ROLE === 'admin'): ?>
+        <a href="kelola_akun.php" class="side-link" title="Manajemen Akun"><i class="bi bi-people-fill"></i><span>Manajemen Akun</span></a>
+        <?php endif; ?>
 
         <div class="side-sec">Pengaturan</div>
-        <button type="button" class="side-link petugas-chip" id="btnPetugas" title="Ubah nama petugas">
-            <i class="bi bi-person-badge-fill"></i><span id="namaPetugas">Isi nama</span><i class="bi bi-pencil-fill"></i>
-        </button>
         <button type="button" class="side-link user-chip" id="btnAkun" title="Ganti username &amp; password">
             <i class="bi bi-person-circle"></i>
             <span><?php echo e($_SESSION['nama_lengkap'] ?? 'Admin'); ?></span>
@@ -782,7 +1043,7 @@ body.pdf-aktif .navbar-brand > div { animation: none; }
         </button>
         <button type="button" id="btnAkunM" hidden aria-hidden="true" tabindex="-1"></button>
         <button type="button" class="side-link theme-btn" id="themeToggle" aria-label="Ganti tema" title="Ganti tema">
-            <i class="bi bi-moon-stars-fill"></i><i class="bi bi-sun-fill"></i><span>Ganti Tema</span>
+            <i id="themeToggleIcon" class="bi bi-moon-stars-fill" aria-hidden="true"></i><span>Ganti Tema</span>
         </button>
     </div>
 
@@ -907,31 +1168,133 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
     .btn-hapus.show { bottom: 20px; max-width: calc(100vw - 24px); }
     .live-toast { left: 12px; right: 12px; bottom: 16px; max-width: none; }
 
-    /* Tabel menjadi kartu per permohonan */
+    /* Kartu permohonan mobile: posisi kolom stabil untuk Admin dan Petugas. */
     .table-responsive { overflow: visible; }
     .table, .table tbody { display: block; width: 100%; }
     .table thead { display: none; }
+
     .table tr.data-row {
-        display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px 10px; align-items: center;
-        grid-template-areas: "cek tgl sts" "kl kl kl" "kode kode kode" "kab kab jml" "aksi aksi aksi";
-        padding: 14px; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface-2);
+        display: grid !important;
+        grid-template-columns: 24px minmax(0, 1fr) auto;
+        grid-template-areas:
+            "cek no aksi"
+            "tgl tgl tgl"
+            "kode kode kode"
+            "kl kl kl"
+            "kab kab jml"
+            "sts sts sts";
+        gap: 12px 10px;
+        align-items: center;
+        padding: 16px !important;
+        margin: 0 0 14px !important;
+        border: 1px solid var(--border) !important;
+        border-radius: 20px !important;
+        background: var(--surface-2) !important;
+        min-width: 0;
     }
-    .table tr.data-row > td { display: block; padding: 0 !important; border: 0 !important; background: transparent !important; text-align: left !important; min-width: 0; }
-    .table tr.data-row.dipilih { background: rgba(239,68,68,.08); border-color: rgba(239,68,68,.35); }
+    .table tr.data-row > td {
+        display: block !important;
+        position: static !important;
+        float: none !important;
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border: 0 !important;
+        background: transparent !important;
+        text-align: left !important;
+        justify-self: stretch;
+        align-self: center;
+        overflow-wrap: anywhere;
+    }
+    .table tr.data-row.dipilih { background: rgba(239,68,68,.08) !important; border-color: rgba(239,68,68,.35) !important; }
+
+    /* Admin memiliki checkbox sehingga urutan kolomnya satu posisi lebih maju. */
     .table tr.data-row > td:nth-child(1) { grid-area: cek; }
-    .table tr.data-row > td:nth-child(2) { display: none; }
-    .table tr.data-row > td:nth-child(3) { grid-area: tgl; }
+    .table tr.data-row > td:nth-child(2) { grid-area: no; display: block !important; font-weight: 800; color: var(--muted) !important; }
+    .table tr.data-row > td:nth-child(3) { grid-area: tgl; font-size: .78rem; color: var(--muted) !important; }
     .table tr.data-row > td:nth-child(4) { grid-area: kode; }
     .table tr.data-row > td:nth-child(5) { grid-area: kl; }
     .table tr.data-row > td:nth-child(6) { grid-area: kab; }
-    .table tr.data-row > td:nth-child(6)::before { content: "Kab/Kota: "; font-size: .72rem; font-weight: 700; color: var(--muted); }
-    .table tr.data-row > td:nth-child(7) { grid-area: jml; justify-self: end; }
-    .table tr.data-row > td:nth-child(7)::before { content: "Jumlah: "; font-size: .72rem; font-weight: 700; color: var(--muted); }
-    .table tr.data-row > td:nth-child(8) { grid-area: sts; justify-self: end; text-align: right !important; }
-    .table tr.data-row > td:nth-child(9) { grid-area: aksi; text-align: center !important; padding-top: 4px !important; border-top: 1px dashed var(--border) !important; }
+    .table tr.data-row > td:nth-child(6)::before { content: "Kab/Kota: "; font-size: .75rem; font-weight: 700; color: var(--muted); }
+    .table tr.data-row > td:nth-child(7) { grid-area: jml; justify-self: end; text-align: right !important; white-space: nowrap; }
+    .table tr.data-row > td:nth-child(7)::before { content: "Jumlah: "; font-size: .75rem; font-weight: 700; color: var(--muted); }
+    .table tr.data-row > td:nth-child(8) { grid-area: sts; justify-self: stretch; text-align: left !important; }
+    .table tr.data-row > td:nth-child(9) {
+        grid-area: aksi;
+        justify-self: end;
+        align-self: center;
+        width: auto !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        text-align: right !important;
+    }
+
+    /* Petugas/Arsiparis tidak memiliki checkbox: petakan ulang semua kolom. */
+    .table tr.data-row:not(:has(> td input.cek-row)) {
+        grid-template-columns: 28px minmax(0, 1fr) auto;
+    }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(1) { grid-area: no; display: block !important; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(2) { grid-area: tgl; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(3) { grid-area: kode; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(4) { grid-area: kl; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(5) { grid-area: kab; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(5)::before { content: "Kab/Kota: "; font-size: .75rem; font-weight: 700; color: var(--muted); }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(6) { grid-area: jml; justify-self: end; text-align: right !important; white-space: nowrap; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(6)::before { content: "Jumlah: "; font-size: .75rem; font-weight: 700; color: var(--muted); }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(7) { grid-area: sts; }
+    .table tr.data-row:not(:has(> td input.cek-row)) > td:nth-child(8) { grid-area: aksi; justify-self: end; }
+
+    .table tr.data-row > td:last-child .aksi-cell {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-end !important;
+        justify-content: flex-start !important;
+        gap: 5px !important;
+        width: auto !important;
+        max-width: min(100%, 240px);
+        min-width: 0 !important;
+    }
+    .table tr.data-row > td:last-child .aksi-main {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: flex-end !important;
+        gap: 6px !important;
+        width: auto !important;
+        max-width: 100%;
+    }
+    .table tr.data-row > td:last-child .aksi-main > .d-flex {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        justify-content: flex-end !important;
+        align-items: center !important;
+        gap: 6px !important;
+        width: auto !important;
+    }
+    .table tr.data-row > td:last-child .btn {
+        white-space: nowrap;
+        margin: 0 !important;
+    }
+    .table tr.data-row > td:last-child .catatan-mini {
+        justify-content: flex-end !important;
+        text-align: right !important;
+        max-width: 100%;
+        margin: 0 !important;
+    }
+    .table tr.data-row .catatan-mini-text {
+        max-width: 145px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: right;
+    }
     .table tr.data-row .alasan-tolak { max-width: none; }
     .table tr.data-row .kunci-aksi { max-width: none; }
-    .table tr.data-row.sembunyi-cari { display: none; }
+    .table tr.data-row.sembunyi-cari { display: none !important; }
     .table tbody tr:not(.data-row) { display: block; }
     .table tbody tr:not(.data-row) > td { display: block; width: 100%; }
 }
@@ -939,6 +1302,72 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
     .bulan-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
+/* Tombol Ganti Tema: satu baris, selebar menu sidebar, konsisten untuk semua role. */
+.side-admin .side-link.theme-btn {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    min-height: 42px !important;
+    height: auto !important;
+    padding: 9px 12px !important;
+    margin: 1px 0 !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 12px !important;
+    background: var(--surface-2) !important;
+    color: var(--muted) !important;
+    box-shadow: none !important;
+    transform: none !important;
+    text-align: left !important;
+}
+.side-admin .side-link.theme-btn > i {
+    display: block;
+    flex: 0 0 22px !important;
+    width: 22px !important;
+    margin: 0 !important;
+    text-align: center !important;
+    font-size: 1.1rem !important;
+    opacity: 1 !important;
+}
+.side-admin .side-link.theme-btn > span {
+    display: block;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit !important;
+}
+.side-admin .side-link.theme-btn:hover {
+    background: var(--row-hover) !important;
+    color: var(--text) !important;
+    transform: none !important;
+}
+.side-admin .side-link.theme-btn:focus-visible {
+    outline: 2px solid var(--primary) !important;
+    outline-offset: 2px !important;
+}
+@media (min-width: 992px) {
+    html.side-mini .side-admin .side-link.theme-btn {
+        justify-content: center !important;
+        gap: 0 !important;
+        padding: 12px 0 !important;
+    }
+    html.side-mini .side-admin .side-link.theme-btn > i {
+        flex: 0 0 1.4rem !important;
+        width: 1.4rem !important;
+    }
+}
+
+
+    @media (max-width: 400px) {
+        .table tr.data-row { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px 8px; padding: 13px !important; }
+        .table tr.data-row > td:last-child .aksi-main > .btn,
+        .table tr.data-row > td:last-child .aksi-main > a { padding: .45rem .7rem !important; font-size: .78rem !important; }
+        .table tr.data-row .code-pill { white-space: normal; overflow-wrap: anywhere; }
+    }
 </style>
 
 <script>
@@ -948,7 +1377,7 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
     tg.addEventListener('click', () => { const o = body.classList.toggle('side-open'); tg.setAttribute('aria-expanded', o ? 'true' : 'false'); });
     bd.addEventListener('click', tutup);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') tutup(); });
-    side.addEventListener('click', e => { if (e.target.closest('a.side-link, #btnRiwayat, #btnPetugas, #btnAkun, #notifToggle')) tutup(); });
+    side.addEventListener('click', e => { if (e.target.closest('a.side-link, #btnRiwayat, #btnAkun, #notifToggle')) tutup(); });
     // Perbesar / perkecil sidebar (tersimpan di browser)
     const root = document.documentElement, cb = document.getElementById('sideCollapse');
     const atur = mini => {
@@ -962,11 +1391,65 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
 })();
 </script>
 
+
+<?php
+// Ringkasan Target Kuota EICV: default mengikuti periode kalender Asia/Makassar.
+// Admin dapat memilih periode lain hanya untuk pratinjau; role lain selalu melihat periode berjalan.
+$tkDashTahunSekarang = (int)date('Y');
+$tkDashBulanSekarang = (int)date('n');
+$tkDashNamaBulan = [1=>'Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+$tkDashPratinjau = false;
+$tkDashTahun = $tkDashTahunSekarang;
+$tkDashBulan = $tkDashBulanSekarang;
+if (monika_is_admin() && isset($_GET['tk_preview']) && (string)$_GET['tk_preview'] === '1') {
+    $tkDashTahunDiminta = filter_var($_GET['tk_tahun'] ?? null, FILTER_VALIDATE_INT);
+    $tkDashBulanDiminta = filter_var($_GET['tk_bulan'] ?? null, FILTER_VALIDATE_INT);
+    if ($tkDashTahunDiminta !== false && $tkDashTahunDiminta !== null && $tkDashTahunDiminta >= 2000 && $tkDashTahunDiminta <= 65535
+        && $tkDashBulanDiminta !== false && $tkDashBulanDiminta !== null && $tkDashBulanDiminta >= 1 && $tkDashBulanDiminta <= 12) {
+        $tkDashTahun = (int)$tkDashTahunDiminta;
+        $tkDashBulan = (int)$tkDashBulanDiminta;
+        $tkDashPratinjau = ($tkDashTahun !== $tkDashTahunSekarang || $tkDashBulan !== $tkDashBulanSekarang);
+    }
+}
+$tkDashTargetTahun = 0; $tkDashTargetBulan = 0;
+$tkDashRealisasiTahun = 0; $tkDashRealisasiBulan = 0;
+$tkDashCekTabel = mysqli_query($conn, "SHOW TABLES LIKE 'target_kuota_eicv'");
+if ($tkDashCekTabel && mysqli_num_rows($tkDashCekTabel) > 0) {
+    $tkDashStmt = mysqli_prepare($conn, "SELECT COALESCE(SUM(target_kuota),0) AS target_tahun, COALESCE(SUM(CASE WHEN bulan=? THEN target_kuota ELSE 0 END),0) AS target_bulan FROM target_kuota_eicv WHERE tahun=?");
+    if ($tkDashStmt) {
+        mysqli_stmt_bind_param($tkDashStmt, 'ii', $tkDashBulan, $tkDashTahun);
+        mysqli_stmt_execute($tkDashStmt);
+        $tkDashRes = mysqli_stmt_get_result($tkDashStmt);
+        if ($tkDashRes && ($tkDashRow = mysqli_fetch_assoc($tkDashRes))) {
+            $tkDashTargetTahun = (int)$tkDashRow['target_tahun'];
+            $tkDashTargetBulan = (int)$tkDashRow['target_bulan'];
+        }
+        mysqli_stmt_close($tkDashStmt);
+    }
+}
+$tkDashStmtR = mysqli_prepare($conn, "SELECT COALESCE(SUM(COALESCE(kuota_disetujui,0)),0) AS real_tahun, COALESCE(SUM(CASE WHEN MONTH(tanggal_proses)=? THEN COALESCE(kuota_disetujui,0) ELSE 0 END),0) AS real_bulan FROM permohonan WHERE YEAR(tanggal_proses)=? AND status_permohonan='Selesai' AND kuota_disetujui IS NOT NULL");
+if ($tkDashStmtR) {
+    mysqli_stmt_bind_param($tkDashStmtR, 'ii', $tkDashBulan, $tkDashTahun);
+    mysqli_stmt_execute($tkDashStmtR);
+    $tkDashResR = mysqli_stmt_get_result($tkDashStmtR);
+    if ($tkDashResR && ($tkDashRowR = mysqli_fetch_assoc($tkDashResR))) {
+        $tkDashRealisasiTahun = (int)$tkDashRowR['real_tahun'];
+        $tkDashRealisasiBulan = (int)$tkDashRowR['real_bulan'];
+    }
+    mysqli_stmt_close($tkDashStmtR);
+}
+$tkDashCapaianTahun = $tkDashTargetTahun > 0 ? round($tkDashRealisasiTahun / $tkDashTargetTahun * 100, 2) : 0;
+$tkDashCapaianBulan = $tkDashTargetBulan > 0 ? round($tkDashRealisasiBulan / $tkDashTargetBulan * 100, 2) : 0;
+$tkDashStatusTahun = $tkDashTargetTahun <= 0 ? 'empty' : ($tkDashRealisasiTahun >= $tkDashTargetTahun ? 'done' : 'pending');
+$tkDashStatusBulan = $tkDashTargetBulan <= 0 ? 'empty' : ($tkDashRealisasiBulan >= $tkDashTargetBulan ? 'done' : 'pending');
+$tkDashFmt = function($n) { return number_format((float)$n, 0, ',', '.'); };
+?>
+
 <div class="container-fluid px-4 px-md-5 mb-5">
     <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center mb-4 gap-3">
         <div>
             <h3 class="fw-bold ink mb-1">Data Pengajuan Masuk<span class="live-dot" id="liveDot">LIVE</span></h3>
-            <p class="soft small mb-0">Kelola verifikasi, rekapitulasi, dan monitoring izin e-ICV klinik secara terpusat.</p>
+            <p class="soft small mb-0">Kelola verifikasi, rekapitulasi, dan monitoring secara terpusat.</p>
         </div>
     </div>
 
@@ -975,7 +1458,7 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
         <div class="col-6 col-xl">
             <button type="button" class="kpi kpi-total active" data-filter="semua">
                 <span class="kpi-ico"><i class="bi bi-inboxes-fill"></i></span>
-                <span class="kpi-body"><span class="kpi-label">Total Permohonan</span><b class="kpi-num" id="kpiTotal">–</b><span class="kpi-sub" id="kpiDelta">&nbsp;</span></span>
+                <span class="kpi-body"><span class="kpi-label">Total Permohonan</span><b class="kpi-num" id="kpiTotal">–</b><span class="kpi-sub" id="kpiDelta">Total permohonan yang masuk</span></span>
             </button>
         </div>
         <div class="col-6 col-xl">
@@ -1003,6 +1486,102 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
             </button>
         </div>
     </div>
+
+
+    <!-- MONITORING TARGET KUOTA EICV: ringkasan otomatis tahun dan bulan berjalan -->
+    <style>
+      .tk-dashboard-wrap{margin:0 0 24px}
+      .tk-dashboard-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+      .tk-dashboard-title{font-size:1.02rem;font-weight:850;color:#1e293b;margin:0}
+      .tk-dashboard-period{display:inline-flex;align-items:center;gap:6px;border-radius:30px;padding:7px 12px;background:#dbeafe;color:#1d4ed8;font-weight:800;font-size:.76rem}
+      .tk-dashboard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+      .tk-dashboard-card{position:relative;overflow:hidden;border-radius:17px;padding:15px 17px;border:1px solid transparent;min-height:112px;box-shadow:0 7px 18px rgba(15,23,42,.055)}
+      .tk-dashboard-card:after{content:"";position:absolute;width:86px;height:86px;border-radius:50%;right:-28px;top:-34px;background:rgba(255,255,255,.45)}
+      .tk-dashboard-card .tk-label{font-size:.74rem;font-weight:800;letter-spacing:.02em;display:block;position:relative;z-index:1}
+      .tk-dashboard-card .tk-value{font-size:1.55rem;font-weight:900;line-height:1.2;margin-top:9px;display:block;position:relative;z-index:1;font-variant-numeric:tabular-nums}
+      .tk-dashboard-card .tk-note{font-size:.72rem;font-weight:600;margin-top:5px;display:block;position:relative;z-index:1}
+      .tk-dashboard-card .tk-icon{position:absolute;right:14px;top:13px;font-size:1.15rem;z-index:1}
+      .tk-dashboard-card.tk-purple{background:linear-gradient(125deg,#c7d2fe,#eef2ff);border-color:#818cf8;color:#3730a3}
+      .tk-dashboard-card.tk-blue{background:linear-gradient(125deg,#bae6fd,#e0f2fe);border-color:#38bdf8;color:#075985}
+      .tk-dashboard-card.tk-green{background:linear-gradient(125deg,#86efac,#dcfce7);border-color:#22c55e;color:#166534}
+      .tk-dashboard-card.tk-orange{background:linear-gradient(125deg,#fcd34d,#fef3c7);border-color:#f59e0b;color:#92400e}
+      .tk-dashboard-card.tk-gray{background:linear-gradient(125deg,#cbd5e1,#f1f5f9);border-color:#94a3b8;color:#334155}
+      .tk-dashboard-card .tk-status{display:inline-flex;align-items:center;gap:5px;border-radius:30px;background:rgba(255,255,255,.72);padding:4px 8px;font-size:.68rem;font-weight:850;margin-top:7px;position:relative;z-index:1}
+      .tk-dashboard-actions{margin-top:10px;display:flex;justify-content:flex-end}
+      .tk-dashboard-link{font-size:.78rem;font-weight:800;text-decoration:none;border:1px solid #6366f1;color:#4338ca;border-radius:30px;padding:7px 12px;background:#fff}
+      .tk-dashboard-link:hover{background:#eef2ff;color:#3730a3}
+      @media(max-width:767px){.tk-dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tk-dashboard-card{padding:13px;min-height:105px}.tk-dashboard-card .tk-value{font-size:1.35rem}}
+      @media(max-width:420px){.tk-dashboard-grid{grid-template-columns:1fr}}
+      [data-theme="dark"] .tk-dashboard-title{color:#e5e7eb}
+      [data-theme="dark"] .tk-dashboard-card{box-shadow:0 7px 18px rgba(0,0,0,.18)}
+
+      /* MONIKA COLOR REFRESH: kartu monitoring lebih hidup dan punya identitas warna jelas */
+      .tk-dashboard-card{border-radius:21px;min-height:122px;padding:17px 19px;box-shadow:0 12px 26px rgba(30,41,59,.10);transition:transform .18s ease,box-shadow .18s ease}
+      .tk-dashboard-card:hover{transform:translateY(-2px);box-shadow:0 17px 32px rgba(30,41,59,.15)}
+      .tk-dashboard-card:after{width:112px;height:112px;right:-32px;top:-48px;background:rgba(255,255,255,.34)}
+      .tk-dashboard-card.tk-purple{background:linear-gradient(130deg,#6366f1 0%,#818cf8 46%,#c4b5fd 100%);border-color:#6366f1;color:#fff}
+      .tk-dashboard-card.tk-blue{background:linear-gradient(130deg,#0284c7 0%,#0ea5e9 48%,#67e8f9 100%);border-color:#0284c7;color:#fff}
+      .tk-dashboard-card.tk-green{background:linear-gradient(130deg,#059669 0%,#10b981 48%,#6ee7b7 100%);border-color:#059669;color:#fff}
+      .tk-dashboard-card.tk-orange{background:linear-gradient(130deg,#d97706 0%,#f59e0b 48%,#fcd34d 100%);border-color:#d97706;color:#fff}
+      .tk-dashboard-card.tk-gray{background:linear-gradient(130deg,#475569 0%,#64748b 52%,#cbd5e1 100%);border-color:#64748b;color:#fff}
+      .tk-dashboard-card .tk-label,.tk-dashboard-card .tk-value,.tk-dashboard-card .tk-note,.tk-dashboard-card .tk-icon{color:inherit}
+      .tk-dashboard-card .tk-icon{font-size:1.25rem;opacity:.95}
+      .tk-dashboard-card .tk-status{background:rgba(255,255,255,.88);color:#334155;box-shadow:0 2px 8px rgba(15,23,42,.08)}
+      .tk-dashboard-period{background:linear-gradient(110deg,#dbeafe,#ede9fe);color:#4338ca;border:1px solid #c4b5fd;box-shadow:0 5px 14px rgba(99,102,241,.10)}
+      .tk-dashboard-link{background:linear-gradient(110deg,#fff,#eef2ff);border-color:#818cf8;color:#4338ca;box-shadow:0 5px 14px rgba(79,70,229,.10)}
+      .tk-dashboard-link:hover{background:linear-gradient(110deg,#6366f1,#3b82f6);color:#fff;border-color:transparent}
+      [data-theme="dark"] .tk-dashboard-card.tk-purple{background:linear-gradient(130deg,#3730a3,#4338ca 55%,#6d28d9);border-color:#818cf8;color:#eef2ff}
+      [data-theme="dark"] .tk-dashboard-card.tk-blue{background:linear-gradient(130deg,#0c4a6e,#075985 55%,#0e7490);border-color:#38bdf8;color:#e0f2fe}
+      [data-theme="dark"] .tk-dashboard-card.tk-green{background:linear-gradient(130deg,#14532d,#047857 55%,#059669);border-color:#34d399;color:#dcfce7}
+      [data-theme="dark"] .tk-dashboard-card.tk-orange{background:linear-gradient(130deg,#78350f,#b45309 55%,#d97706);border-color:#fbbf24;color:#fffbeb}
+      [data-theme="dark"] .tk-dashboard-card.tk-gray{background:linear-gradient(130deg,#1e293b,#334155 55%,#475569);border-color:#64748b;color:#f1f5f9}
+      [data-theme="dark"] .tk-dashboard-period{background:linear-gradient(110deg,#312e81,#1e3a8a);color:#e0e7ff;border-color:#6366f1}
+      [data-theme="dark"] .tk-dashboard-link{background:linear-gradient(110deg,#312e81,#1e3a8a);color:#e0e7ff;border-color:#6366f1}
+      /* Angka kartu besar dan rata tengah (sama dengan halaman Target Kuota) */
+      .tk-dashboard-card .tk-value{font-size:2.5rem;text-align:center;margin-top:8px;line-height:1.1}
+      @media(max-width:767px){.tk-dashboard-card .tk-value{font-size:2.1rem}}
+    </style>
+    <section class="tk-dashboard-wrap" aria-label="Monitoring Target Kuota EICV">
+      <div class="tk-dashboard-head">
+        <div>
+          <h4 class="tk-dashboard-title"><i class="bi bi-bullseye me-2" style="color:#4f46e5"></i>Monitoring Target Kuota EICV</h4>
+          <div class="small soft"><?= $tkDashPratinjau ? 'Pratinjau target dan realisasi periode yang dipilih.' : 'Ringkasan target dan realisasi otomatis berdasarkan periode berjalan.' ?></div>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="tk-dashboard-period"><i class="bi bi-calendar3"></i><?=e($tkDashNamaBulan[$tkDashBulan])?> <?=$tkDashTahun?><?= $tkDashPratinjau ? ' • Pratinjau' : '' ?></span>
+          <?php if (monika_is_admin()): ?>
+          <form method="get" action="dashboard.php" class="d-flex flex-wrap align-items-center gap-2" aria-label="Pratinjau periode monitoring target">
+            <input type="hidden" name="tk_preview" value="1">
+            <label class="visually-hidden" for="tkDashTahun">Tahun pratinjau</label>
+            <input class="form-control form-control-sm" id="tkDashTahun" name="tk_tahun" type="number" min="2000" max="65535" step="1" value="<?=$tkDashTahun?>" style="width:105px" required>
+            <label class="visually-hidden" for="tkDashBulan">Bulan pratinjau</label>
+            <select class="form-select form-select-sm" id="tkDashBulan" name="tk_bulan" style="width:135px">
+              <?php foreach ($tkDashNamaBulan as $nomorBulan => $namaBulan): ?>
+              <option value="<?=$nomorBulan?>" <?=$nomorBulan===$tkDashBulan?'selected':''?>><?=e($namaBulan)?></option>
+              <?php endforeach; ?>
+            </select>
+            <button type="submit" class="tk-dashboard-link">Tampilkan</button>
+            <?php if ($tkDashPratinjau): ?><a class="tk-dashboard-link" href="dashboard.php">Periode Saat Ini</a><?php endif; ?>
+          </form>
+          <?php endif; ?>
+        </div>
+      </div>
+      <div class="mb-2 fw-bold small ink">Ringkasan Tahunan <?=$tkDashTahun?></div>
+      <div class="tk-dashboard-grid mb-3">
+        <div class="tk-dashboard-card tk-purple"><i class="bi bi-bullseye tk-icon"></i><span class="tk-label">Target Tahun <?=$tkDashTahun?></span><strong class="tk-value"><?=$tkDashFmt($tkDashTargetTahun)?></strong><span class="tk-note">Akumulasi target Januari–Desember</span></div>
+        <div class="tk-dashboard-card tk-blue"><i class="bi bi-box-arrow-in-down tk-icon"></i><span class="tk-label">Realisasi Tahun <?=$tkDashTahun?></span><strong class="tk-value"><?=$tkDashFmt($tkDashRealisasiTahun)?></strong><span class="tk-note">Total kuota fasyankes berstatus Selesai</span></div>
+        <div class="tk-dashboard-card tk-orange"><i class="bi bi-graph-up-arrow tk-icon"></i><span class="tk-label">Capaian Tahun <?=$tkDashTahun?></span><strong class="tk-value"><?=number_format($tkDashCapaianTahun,2,',','.')?>%</strong><span class="tk-status"><?=$tkDashStatusTahun==='done'?'✓ Target tercapai':($tkDashStatusTahun==='pending'?'! Belum tercapai':'• Target belum diisi')?></span></div>
+      </div>
+      <div class="mb-2 fw-bold small ink">Ringkasan Bulanan — <?=e($tkDashNamaBulan[$tkDashBulan])?> <?=$tkDashTahun?></div>
+      <div class="tk-dashboard-grid">
+        <div class="tk-dashboard-card tk-purple"><i class="bi bi-calendar-check tk-icon"></i><span class="tk-label">Target <?=e($tkDashNamaBulan[$tkDashBulan])?> <?=$tkDashTahun?></span><strong class="tk-value"><?=$tkDashFmt($tkDashTargetBulan)?></strong><span class="tk-note">Target khusus bulan berjalan</span></div>
+        <div class="tk-dashboard-card tk-blue"><i class="bi bi-box-arrow-in-down tk-icon"></i><span class="tk-label">Realisasi <?=e($tkDashNamaBulan[$tkDashBulan])?></span><strong class="tk-value"><?=$tkDashFmt($tkDashRealisasiBulan)?></strong><span class="tk-note">Total kuota selesai bulan ini</span></div>
+        <div class="tk-dashboard-card tk-orange"><i class="bi bi-graph-up-arrow tk-icon"></i><span class="tk-label">Capaian <?=e($tkDashNamaBulan[$tkDashBulan])?></span><strong class="tk-value"><?=number_format($tkDashCapaianBulan,2,',','.')?>%</strong><span class="tk-status"><?=$tkDashStatusBulan==='done'?'✓ Target tercapai':($tkDashStatusBulan==='pending'?'! Belum tercapai':'• Target belum diisi')?></span></div>
+      </div>
+      <?php if (monika_is_admin()): ?>
+      <div class="tk-dashboard-actions"><a class="tk-dashboard-link" href="target_kuota_eicv.php"><i class="bi bi-arrow-up-right-square me-1"></i>Kelola Target Kuota EICV</a></div>
+      <?php endif; ?>
+    </section>
 
     <!-- GRAFIK -->
     <div class="row g-4 mb-4" id="grafikRow">
@@ -1051,8 +1630,8 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
                     $depan = ($tahun_tampil > $thn_ini || ($tahun_tampil === $thn_ini && $m > $bln_ini));
                     $kini  = ($tahun_tampil === $thn_ini && $m === $bln_ini);
                 ?>
-                <a class="bln-btn<?php echo $aktif ? ' active' : ''; ?><?php echo $n ? '' : ' kosong'; ?><?php echo $depan ? ' depan' : ''; ?><?php echo $kini ? ' kini' : ''; ?>"
-                   href="dashboard.php?bulan=<?php echo $bk; ?>&amp;tahun=<?php echo (int)$tahun_tampil; ?>&amp;klinik=<?php echo urlencode($filter_klinik); ?>" data-bulan="<?php echo $bk; ?>" data-tahun="<?php echo (int)$tahun_tampil; ?>">
+                <a class="bln-btn<?php echo $aktif ? ' active' : ''; ?><?php echo $n ? '' : ' kosong'; ?><?php echo $depan ? ' depan' : ''; ?><?php echo $kini ? ' kini' : ''; ?>"<?php echo $depan ? ' aria-disabled="true" tabindex="-1" title="Bulan ini belum tiba"' : ''; ?>
+                   href="<?php echo $depan ? '#' : 'dashboard.php?bulan=' . $bk . '&amp;tahun=' . (int)$tahun_tampil . '&amp;klinik=' . urlencode($filter_klinik); ?>" data-bulan="<?php echo $bk; ?>" data-tahun="<?php echo (int)$tahun_tampil; ?>">
                     <span class="bln-nama"><?php echo e($bln_pendek[$m]); ?></span>
                     <span class="bln-count"><?php echo (int)$n; ?></span>
                 </a>
@@ -1061,9 +1640,11 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
         </div>
 
         <div class="toolbar">
-            <button type="button" id="btnHapus" class="btn btn-executive btn-hapus text-white fw-bold align-items-center gap-2" data-bs-toggle="modal" data-bs-target="#modalHapus">
+            <?php if (monika_is_admin()): ?>
+            <button type="button" id="btnHapus" class="btn btn-executive btn-hapus text-white fw-bold align-items-center gap-2" style="background:linear-gradient(135deg,#ef4444 0%,#dc2626 55%,#b91c1c 100%) !important;background-color:#dc2626 !important;background-image:linear-gradient(135deg,#ef4444 0%,#dc2626 55%,#b91c1c 100%) !important;border:1px solid #b91c1c !important;color:#fff !important;" data-bs-toggle="modal" data-bs-target="#modalHapus">
                 <i class="bi bi-trash3-fill"></i> Hapus Terpilih (<span id="jmlPilih">0</span>)
             </button>
+            <?php endif; ?>
             <div class="search-wrapper">
                 <i class="bi bi-search soft fs-5 ms-2"></i>
                 <input type="text" id="liveSearchInput" class="form-control" placeholder="Cari berdasarkan klinik, pemohon, kode tracking, tanggal, bulan, atau tahun..." value="<?php echo e($search_raw); ?>" autocomplete="off">
@@ -1085,13 +1666,15 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
             <table class="table align-middle mb-0">
                 <thead>
                     <tr>
+                        <?php if (monika_is_admin()): ?>
                         <th class="ps-4 text-center" style="width:46px"><input type="checkbox" class="form-check-input cek" id="cekSemua"></th>
+                        <?php endif; ?>
                         <th class="text-center" style="width:60px">No</th>
-                        <th>Tanggal</th>
+                        <th class="text-nowrap">Tgl Permohonan</th>
                         <th>Kode Tracking</th>
                         <th>Klinik / Pemohon</th>
-                        <th>Kabupaten</th>
-                        <th class="text-center">Jumlah Permintaan</th>
+                        <th class="text-nowrap">Kabupaten/Kota</th>
+                        <th class="text-center text-nowrap">Jml Permintaan</th>
                         <th>Status</th>
                         <th class="text-center pe-4" style="min-width:170px">Aksi</th>
                     </tr>
@@ -1107,7 +1690,9 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
                             $nk = kunci_lain($row, $me);
                         ?>
                         <tr class="data-row" data-status="<?php echo e($lbl); ?>" data-tgl="<?php echo e(substr((string)$row['tanggal_permohonan'], 0, 10)); ?>" data-kunci="<?php echo e($nk ?? ''); ?>">
+                            <?php if (monika_is_admin()): ?>
                             <td class="ps-4 text-center"><input type="checkbox" class="form-check-input cek cek-row" value="<?php echo (int)$row['id_permohonan']; ?>"></td>
+                            <?php endif; ?>
                             <td class="text-center fw-bold soft small row-no"><?php echo $no; ?></td>
                             <td class="fw-semibold soft small"><?php echo e($tgl_indo); ?></td>
                             <td><span class="code-pill"><?php echo e($row['kode_tracking']); ?></span></td>
@@ -1119,7 +1704,12 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
                             <td><span class="fw-semibold ink"><?php echo !empty($row['nama_kabupaten']) ? e($row['nama_kabupaten']) : '-'; ?></span></td>
                             <td class="text-center"><span class="num"><?php echo e($row['jumlah_permintaan']); ?></span></td>
                             <td><span class="badge badge-status <?php echo $cls; ?>"><?php echo e($lbl); ?></span><?php echo alasan_tolak_html($row); ?></td>
-                            <td class="text-center pe-4"><?php echo tombol_proses($row, $nk); ?></td>
+                            <td class="text-center pe-4">
+                                <div class="aksi-cell">
+                                    <div class="aksi-main"><?php echo tombol_proses($row, $nk); ?></div>
+                                    <?php echo catatan_di_bawah_aksi($row, true); ?>
+                                </div>
+                            </td>
                         </tr>
                         <?php endwhile; ?>
                     <?php else: ?>
@@ -1135,6 +1725,33 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
                 </tbody>
             </table>
         </div>
+    </div>
+</div>
+
+
+<!-- EDIT CATATAN ADMIN: popup kecil, khusus admin, tanpa mengubah status permohonan. -->
+<div class="modal fade" id="modalCatatanMini" tabindex="-1" aria-labelledby="catatanMiniTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form id="formCatatanMini" class="modal-content rounded-4 shadow-lg" autocomplete="off">
+            <input type="hidden" name="aksi" value="simpan_catatan">
+            <input type="hidden" name="csrf" value="<?php echo e($_SESSION['csrf_hapus']); ?>">
+            <input type="hidden" name="id_permohonan" id="catatanMiniId" value="">
+            <div class="modal-header border-0 pb-0 px-4 pt-4">
+                <h5 class="modal-title fw-bold" id="catatanMiniTitle"><i class="bi bi-journal-text me-2" style="color:var(--primary)"></i>Catatan Internal MONIKA</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body px-4">
+                <p class="soft small mb-3">Catatan ini dapat dilihat oleh Admin dan Petugas MONIKA, bukan pemohon.</p>
+                <label for="catatanMiniInput" class="form-label fw-semibold small">Isi Catatan (opsional)</label>
+                <textarea id="catatanMiniInput" name="catatan_admin" class="form-control rounded-3" maxlength="2000" rows="4" placeholder="Contoh: Faktur belum lengkap, perlu konfirmasi klinik."></textarea>
+                <div class="small soft mt-2">Kosongkan untuk menghapus catatan.</div>
+                <div id="catatanMiniError" class="mt-2" role="alert"></div>
+            </div>
+            <div class="modal-footer border-0 px-4 pb-4">
+                <button type="button" class="btn btn-light rounded-pill px-4" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" id="catatanMiniSimpan" class="btn text-white rounded-pill px-4 fw-bold" style="background:var(--grad)"><i class="bi bi-floppy-fill me-1"></i> Simpan Catatan</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -1158,53 +1775,6 @@ body.modal-ringan .monika-logo *, body.pdf-aktif .monika-logo * { animation-play
                 </div>
             </div>
         </form>
-    </div>
-</div>
-
-<!-- MODAL FILTER BULANAN -->
-<div class="modal fade" id="modalBulanan" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content p-3">
-            <div class="modal-header border-0 pb-0">
-                <h5 class="modal-title fw-bold mx-auto"><i class="bi bi-calendar-event me-2" style="color: var(--primary);"></i>Filter &amp; Rekapitulasi Bulanan</h5>
-            </div>
-            <div class="modal-body px-4 py-3">
-                <form action="dashboard.php" method="GET" id="formModalBulanan">
-                    <div class="row g-3">
-                        <div class="col-12">
-                            <label class="form-label small fw-bold soft">Pilih Klinik (Opsional)</label>
-                            <select name="klinik" id="modalSelectKlinik" class="form-select rounded-3 py-2">
-                                <option value="">Semua Klinik</option>
-                                <?php foreach ($daftar_klinik as $kl): ?>
-                                    <option value="<?php echo e($kl); ?>" <?php if ($filter_klinik === $kl) echo 'selected'; ?>><?php echo e($kl); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label small fw-bold soft">Bulan</label>
-                            <select name="bulan" id="modalSelectBulan" class="form-select rounded-3 py-2">
-                                <option value="">Semua Bulan</option>
-                                <?php foreach ($nama_bulan as $num => $nama): ?>
-                                    <option value="<?php echo $num; ?>" <?php if ($filter_bulan === (string)$num) echo 'selected'; ?>><?php echo e($nama); ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label small fw-bold soft">Tahun</label>
-                            <select name="tahun" id="modalSelectTahun" class="form-select rounded-3 py-2">
-                                <option value="">Semua Tahun</option>
-                                <?php foreach ($daftar_tahun as $thn): ?>
-                                    <option value="<?php echo (int)$thn; ?>" <?php if ($filter_tahun === (string)$thn) echo 'selected'; ?>><?php echo (int)$thn; ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="d-grid mt-4">
-                        <button type="submit" class="btn text-white fw-bold rounded-pill py-2 shadow-sm" style="background: var(--grad);">Terapkan Filter</button>
-                    </div>
-                </form>
-            </div>
-        </div>
     </div>
 </div>
 
@@ -1264,6 +1834,19 @@ body.modal-ringan .bg-waves svg { animation: none; }
 .ak-pesan.ok { background: rgba(16,185,129,.14); color: #059669; }
 .ak-pesan[hidden] { display: none; }
 @media (max-width: 576px) { .rw-item { flex-wrap: wrap; } .rw-time { width: 100%; text-align: left; padding-left: 48px; } }
+/* ===== Ukuran seragam: Riwayat (Semua/Selesai/Ditolak/Dihapus) & Notifikasi =====
+   Kotak tinggi tetap, tiap baris tinggi tetap (64px) -> tampil 10 baris, sisanya digulir. */
+.rw-box { height: min(94vh, 830px); max-height: none; }
+.rw-list { flex: 1 1 0; min-height: 0; }
+.rw-item { box-sizing: border-box; height: 64px; align-items: center; padding: 0; overflow: hidden; content-visibility: visible; contain-intrinsic-size: auto 64px; }
+.rw-main { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rw-main .rw-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rw-list > .rw-kosong { height: 100%; display: grid; place-items: center; padding: 0; }
+@media (max-width: 576px) {
+    .rw-box { height: 92vh; }
+    .rw-item { height: 84px; flex-wrap: wrap; align-content: center; gap: 2px 12px; }
+    .rw-time { padding-left: 48px; }
+}
 </style>
 
 <!-- RIWAYAT AKTIVITAS -->
@@ -1306,6 +1889,84 @@ body.modal-ringan .bg-waves svg { animation: none; }
         <div class="rw-foot">Pendaftaran baru yang masuk akan tampil di sini secara otomatis</div>
     </div>
 </div>
+
+<!-- Listener notifikasi tunggal: delegasi capture agar tidak bentrok dengan sidebar / LIVE dashboard. -->
+<script>
+(function () {
+    const dialog = document.getElementById('dlgNotif');
+    if (!dialog) return;
+
+    function buka() {
+        dialog.hidden = false;
+        dialog.removeAttribute('hidden');
+        dialog.setAttribute('aria-modal', 'true');
+        document.body.classList.add('modal-ringan');
+        document.body.style.overflow = 'hidden';
+        const badge = document.getElementById('notifCount');
+        if (badge) badge.hidden = true;
+    }
+    function tutup() {
+        dialog.hidden = true;
+        dialog.setAttribute('hidden', '');
+        dialog.removeAttribute('aria-modal');
+        document.body.classList.remove('modal-ringan');
+        document.body.style.overflow = '';
+    }
+
+    document.addEventListener('click', function (event) {
+        const trigger = event.target.closest && event.target.closest('#notifToggle');
+        if (trigger) {
+            event.preventDefault();
+            buka();
+            return;
+        }
+        if (event.target.closest && event.target.closest('#ntTutup')) {
+            event.preventDefault();
+            tutup();
+            return;
+        }
+        if (event.target === dialog) tutup();
+        if (event.target.closest && event.target.closest('#notifList a.rw-item')) tutup();
+    }, true);
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !dialog.hidden) tutup();
+    });
+})();
+</script>
+
+<!-- Inisialisasi KPI mandiri dari baris permohonan yang sudah dirender server. -->
+<script>
+(function () {
+    function isiKpiAwal() {
+        const rows = Array.from(document.querySelectorAll('#tableBody tr.data-row'));
+        const c = { Menunggu: 0, Diproses: 0, Selesai: 0, Ditolak: 0 };
+        rows.forEach(row => {
+            const status = row.dataset.status || '';
+            if (Object.prototype.hasOwnProperty.call(c, status)) c[status]++;
+        });
+        const total = rows.length;
+        const set = (id, value) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = String(value);
+        };
+        set('kpiTotal', total);
+        set('kpiMenunggu', c.Menunggu);
+        set('kpiDiproses', c.Diproses);
+        set('kpiSelesai', c.Selesai);
+        set('kpiDitolak', c.Ditolak);
+        set('kpiTolakSub', total ? (c.Ditolak ? Math.round(c.Ditolak * 100 / total) + '% dari total' : 'tidak ada yang ditolak') : 'belum ada data');
+        set('kpiPersen', total ? Math.round(c.Selesai * 100 / total) + '% dari total' : 'belum ada data');
+        const telat = rows.filter(row => row.dataset.telat === '1').length;
+        set('kpiTelat', telat ? telat + ' terlambat (>3 hari)' : 'tidak ada yang terlambat');
+    }
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', isiKpiAwal, { once: true });
+    } else {
+        isiKpiAwal();
+    }
+})();
+</script>
 
 <!-- GANTI USERNAME & PASSWORD -->
 <div class="petugas-overlay" id="dlgAkun" hidden>
@@ -1375,7 +2036,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
         const L = LABEL[r.aksi] || LABEL.status;
         let apa = '';
         if (r.aksi === 'akun') apa = ' <span class="rw-sub">' + esc(r.detail || '') + '</span>';
-        else apa = ' permohonan <code>' + esc(r.kode_tracking || '-') + '</code>' + (r.klinik ? '<div class="rw-sub">' + esc(r.klinik) + (r.detail && r.aksi === 'hapus' ? ' &middot; ' + esc(r.detail) : '') + '</div>' : '');
+        else apa = ' permohonan <code>' + esc(r.kode_tracking || '-') + '</code>' + (r.klinik ? '<div class="rw-sub" title="' + esc(r.klinik + (r.detail && r.aksi === 'hapus' ? ' \u00b7 ' + r.detail : '')) + '">' + esc(r.klinik) + (r.detail && r.aksi === 'hapus' ? ' &middot; ' + esc(r.detail) : '') + '</div>' : '');
         const akun = '';
         return '<div class="rw-item"><div class="rw-ico ' + esc(r.aksi) + '"><i class="bi ' + L[0] + '"></i></div>' +
             '<div class="rw-main"><b>' + esc(r.aktor) + '</b>' + akun + ' ' + L[1] + apa + '</div>' +
@@ -1424,7 +2085,20 @@ body.modal-ringan .bg-waves svg { animation: none; }
     }
     function jadwal() { clearInterval(timer); timer = setInterval(cekRingkas, terbuka ? 2500 : 6000); }
 
-    $('btnRiwayat').addEventListener('click', () => { terbuka = true; dlg.hidden = false; document.body.style.overflow = 'hidden'; document.body.classList.add('modal-ringan'); tampil = BATCH; sigDraw = ''; muatPenuh(); jadwal(); });
+   const btnRiwayat = $('btnRiwayat');
+
+if (btnRiwayat) {
+    btnRiwayat.addEventListener('click', () => {
+        terbuka = true;
+        dlg.hidden = false;
+        document.body.style.overflow = 'hidden';
+        document.body.classList.add('modal-ringan');
+        tampil = BATCH;
+        sigDraw = '';
+        muatPenuh();
+        jadwal();
+    });
+}
     function tutup() { terbuka = false; dlg.hidden = true; document.body.style.overflow = ''; document.body.classList.remove('modal-ringan'); if (maxId) tulis(maxId); tampilBadge(0); jadwal(); }
     $('rwTutup').addEventListener('click', tutup);
     dlg.addEventListener('mousedown', e => { if (e.target === dlg) tutup(); });
@@ -1463,52 +2137,22 @@ body.modal-ringan .bg-waves svg { animation: none; }
 })();
 </script>
 
-<!-- MODAL NAMA PETUGAS -->
-<div class="petugas-overlay" id="dlgPetugas" hidden>
-    <form class="petugas-box" id="formPetugas" autocomplete="off">
-        <div class="petugas-ico"><i class="bi bi-person-badge-fill"></i></div>
-        <h5 class="fw-bold mb-1">Siapa yang sedang bertugas?</h5>
-        <p class="soft small mb-3">Nama Anda akan terlihat oleh petugas lain saat Anda memproses permohonan untuk mencegah tabrakan data.</p>
-        <input type="text" id="inpPetugas" class="form-control mb-3" maxlength="40" placeholder="Contoh: Budi" required>
-        <div class="d-flex gap-2 justify-content-end">
-            <button type="button" class="btn btn-light rounded-pill px-4 fw-semibold" id="batalPetugas">Nanti</button>
-            <button type="submit" class="btn text-white rounded-pill px-4 fw-bold" style="background: var(--grad);">Simpan</button>
-        </div>
-    </form>
-</div>
-
-<div class="live-toast" id="liveToast"></div>
-
 <script>
-    (function () {
-        const chip = document.getElementById('btnPetugas'), teks = document.getElementById('namaPetugas');
-        const dlg = document.getElementById('dlgPetugas'), form = document.getElementById('formPetugas'), inp = document.getElementById('inpPetugas');
-        const bersih = n => n.replace(/[^\p{L}\p{N} .'\-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
-        function baca() {
-            const m = document.cookie.match(/(?:^|; )eicv_petugas=([^;]*)/);
-            try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; }
-        }
-        function simpan(n) {
-            document.cookie = 'eicv_petugas=' + encodeURIComponent(n) + '; path=/; max-age=31536000; SameSite=Lax';
-            try { localStorage.setItem('eicv-petugas', n); } catch (e) {}
-        }
-        function tampil() { const n = baca(); teks.textContent = n || 'Isi nama'; }
-        if (!baca()) { try { const ls = localStorage.getItem('eicv-petugas'); if (ls) simpan(bersih(ls)); } catch (e) {} }
-        function buka() { inp.value = baca(); dlg.hidden = false; setTimeout(() => inp.focus(), 30); }
-        function tutup() { dlg.hidden = true; }
-        chip.addEventListener('click', buka);
-        document.getElementById('batalPetugas').addEventListener('click', tutup);
-        dlg.addEventListener('click', e => { if (e.target === dlg) tutup(); });
-        form.addEventListener('submit', e => { e.preventDefault(); const n = bersih(inp.value); if (!n) { inp.focus(); return; } simpan(n); tampil(); tutup(); });
-        tampil();
-        if (!baca()) buka();
-    })();
-
-    document.getElementById('themeToggle').addEventListener('click', () => {
+    const themeToggle = document.getElementById('themeToggle');
+    const themeToggleIcon = document.getElementById('themeToggleIcon');
+    const syncThemeToggleIcon = () => {
+        if (!themeToggleIcon) return;
+        const temaAktif = document.documentElement.getAttribute('data-theme') || 'light';
+        // Satu ikon saja: tampilkan ikon aksi untuk tema yang akan dipilih.
+        themeToggleIcon.className = temaAktif === 'dark' ? 'bi bi-sun-fill' : 'bi bi-moon-stars-fill';
+    };
+    syncThemeToggleIcon();
+    if (themeToggle) themeToggle.addEventListener('click', () => {
         const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', next);
         document.documentElement.setAttribute('data-bs-theme', next);
         try { localStorage.setItem('eicv-theme', next); } catch (e) {}
+        syncThemeToggleIcon();
     });
 
     const liveSearchInput = document.getElementById('liveSearchInput');
@@ -1531,14 +2175,14 @@ body.modal-ringan .bg-waves svg { animation: none; }
 
     const NAMA_BULAN = <?php echo json_encode($nama_bulan); ?>;
     const liveDot = document.getElementById('liveDot'), liveToast = document.getElementById('liveToast');
-    const setDot = ok => { liveDot.classList.toggle('off', !ok); liveDot.textContent = ok ? 'LIVE' : 'OFFLINE'; };
-    let toastT; function toast(html) { liveToast.innerHTML = html; liveToast.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => liveToast.classList.remove('show'), 5000); }
-    liveToast.addEventListener('click', () => { window.scrollTo({ top: 0, behavior: 'smooth' }); liveToast.classList.remove('show'); });
+    const setDot = ok => { if (!liveDot) return; liveDot.classList.toggle('off', !ok); liveDot.textContent = ok ? 'LIVE' : 'OFFLINE'; };
+    let toastT; function toast(html) { if (!liveToast) return; liveToast.innerHTML = html; liveToast.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => liveToast.classList.remove('show'), 5000); }
+    if (liveToast) liveToast.addEventListener('click', () => { window.scrollTo({ top: 0, behavior: 'smooth' }); liveToast.classList.remove('show'); });
 
     const qsBase = () => 'search=' + encodeURIComponent(liveSearchInput.value.trim()) + '&bulan=' + BULAN + '&tahun=' + TAHUN + '&klinik=' + encodeURIComponent(KLINIK);
     const rowsOf = root => Array.from(root.querySelectorAll('.data-row'));
-    const keyOf = tr => { const c = tr.querySelector('.cek-row'); return c ? c.value : null; };
-    const sigOf = tr => { const c = tr.cloneNode(true); c.querySelectorAll('.row-no, input, .kunci-badge').forEach(n => n.remove()); if (c.cells.length) c.cells[c.cells.length - 1].remove(); return c.textContent.replace(/\s+/g, ' ').trim(); };
+    const keyOf = tr => { const c = tr.querySelector('.cek-row'); if (c) return c.value; const n = tr.querySelector('.catatan-mini-edit'); return n ? (n.dataset.id || null) : (tr.dataset.id || null); };
+    const sigOf = tr => { const c = tr.cloneNode(true); const note = c.querySelector('.catatan-mini-edit')?.getAttribute('data-catatan') || ''; c.querySelectorAll('.row-no, input, .kunci-badge').forEach(n => n.remove()); if (c.cells.length) c.cells[c.cells.length - 1].remove(); return c.textContent.replace(/\s+/g, ' ').trim() + '|catatan:' + note; };
     function renumber() { let n = 0; rowsOf(tableBody).forEach(r => { if (r.style.display === 'none' || r.classList.contains('sembunyi-cari')) return; const no = r.querySelector('.row-no'); if (no) no.textContent = ++n; }); }
 
     const BATAS_TELAT_HARI = 3;
@@ -1577,7 +2221,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
             const PV = prevInfo(), sel = total - PV.total;
             d = sel > 0 ? '▲ +' + sel + ' dari ' + PV.label : sel < 0 ? '▼ ' + sel + ' dari ' + PV.label : 'Sama dengan ' + PV.label;
         }
-        setTxt('kpiDelta', d);
+        // Keterangan total dibuat tetap agar selalu tampil di kartu.
     }
     function terapkanFilter() {
         let tampil = 0;
@@ -1722,18 +2366,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
         notifCountBadge.hidden = false;
     }
 
-    const dlgNotif = document.getElementById('dlgNotif');
-    function tutupNotif() { dlgNotif.hidden = true; document.body.classList.remove('modal-ringan'); document.body.style.overflow = ''; }
-    document.getElementById('notifToggle').addEventListener('click', () => {
-        unreadNotif = 0;
-        notifCountBadge.hidden = true;
-        resetBadge();
-        dlgNotif.hidden = false; document.body.classList.add('modal-ringan'); document.body.style.overflow = 'hidden';
-    });
-    document.getElementById('ntTutup').addEventListener('click', tutupNotif);
-    dlgNotif.addEventListener('mousedown', e => { if (e.target === dlgNotif) tutupNotif(); });
-    notifList.addEventListener('click', e => { if (e.target.closest('a.rw-item')) tutupNotif(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !dlgNotif.hidden) tutupNotif(); });
+    // Notifikasi ditangani oleh listener tunggal di atas agar tidak ada handler ganda.
 
     function notifBaru(n, daftar) {
         belumDilihat += n; setBadge();
@@ -1747,6 +2380,17 @@ body.modal-ringan .bg-waves svg { animation: none; }
     }
     const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+    // Bulan/tahun berjalan menurut server. Saat berganti (mis. 31 Des -> 1 Jan), halaman yang
+    // sedang mengikuti periode berjalan dimuat ulang ke periode baru. Pilihan manual pengguna tidak diganggu.
+    let NOW = { bulan: <?php echo json_encode(date('m')); ?>, tahun: <?php echo json_encode(date('Y')); ?> };
+    function cekGantiBulan(now) {
+        if (now.bulan === NOW.bulan && now.tahun === NOW.tahun) return;
+        const mengikuti = String(BULAN) === NOW.bulan && String(TAHUN) === NOW.tahun && !liveSearchInput.value.trim();
+        if (!mengikuti) { NOW = now; return; }                       // pengguna sedang melihat periode lain
+        if (document.querySelector('.cek-row:checked') || document.querySelector('.modal.show')) return;   // tunda, jangan hilangkan pilihan
+        NOW = now;
+        location.href = 'dashboard.php?bulan=' + now.bulan + '&tahun=' + now.tahun + '&klinik=' + encodeURIComponent(KLINIK);
+    }
     let lastSig = null, lastPer = null, busy = false, fails = 0, pollT, searchCtl = null;
     function refreshTable(silent) {
         return fetch('dashboard.php?ajax=1&' + qsBase(), { credentials: 'same-origin', cache: 'no-store' })
@@ -1768,6 +2412,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
             .then(r => { if (r.status === 401) { setDot(false); fails = 99; throw new Error('auth'); } return r.json(); })
             .then(d => {
                 setDot(true); fails = 0;
+                if (d.now) cekGantiBulan(d.now);
                 const per = JSON.stringify(d.periode);
                 if (lastPer !== null && per !== lastPer) renderPeriode(d.periode);
                 lastPer = per;
@@ -1778,7 +2423,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
             .catch(() => { if (fails < 99) fails++; setDot(false); })
             .then(() => { busy = false; schedule(); });
     }
-    function schedule() { clearTimeout(pollT); if (fails >= 99) return; pollT = setTimeout(tick, Math.min((document.hidden ? 8000 : 3000) * (1 + fails), 30000)); }
+    function schedule() { clearTimeout(pollT); if (fails >= 99) return; pollT = setTimeout(tick, Math.min((document.hidden ? 6000 : 2500) * (1 + fails), 30000)); }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { resetBadge(); clearTimeout(pollT); tick(); } });
     addEventListener('focus', resetBadge);
     tick();
@@ -1818,7 +2463,9 @@ body.modal-ringan .bg-waves svg { animation: none; }
     }
     document.getElementById('bulanStrip').addEventListener('click', e => {
         const a = e.target.closest('a[data-bulan]');
-        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1) return;
+        if (!a) return;
+        if (a.classList.contains('depan')) { e.preventDefault(); return; }
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button === 1) return;
         e.preventDefault();
         pindahBulan(a.dataset.bulan, a.dataset.tahun);
         a.blur();
@@ -1828,11 +2475,17 @@ body.modal-ringan .bg-waves svg { animation: none; }
     const btnBersih = document.getElementById('btnBersih'), cariBox = document.querySelector('.search-wrapper');
     const kataKunci = kw => kw.toLowerCase().split(/\s+/).filter(Boolean);
 
+    // Pencarian lokal memakai seluruh kolom informasi, bukan indeks kolom tetap.
+    // Ini menjaga hasil tetap benar untuk Admin (ada checkbox) dan Petugas (tanpa checkbox).
+    function kolomCari(r) {
+        const cells = Array.from(r.cells);
+        return cells.slice(1, -1); // abaikan checkbox/nomor paling kiri dan kolom Aksi paling kanan
+    }
     function saringLokal(kw) {
         const kata = kataKunci(kw); let n = 0;
         rowsOf(tableBody).forEach(r => {
-            const teks = Array.from(r.cells).slice(2, 5).map(c => c.textContent).join(' ').toLowerCase();
-            const ok = kata.every(k => teks.indexOf(k) !== -1);
+            const teks = kolomCari(r).map(c => c.textContent).join(' ').toLowerCase();
+            const ok = kata.every(k => teks.includes(k));
             r.classList.toggle('sembunyi-cari', !ok); if (ok) n++;
         });
         setTxt('jmlData', n);
@@ -1842,7 +2495,7 @@ body.modal-ringan .bg-waves svg { animation: none; }
     function sorot(kw) {
         const kata = kataKunci(kw).sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         rowsOf(tableBody).forEach(r => {
-            Array.from(r.cells).slice(2, 5).forEach(c => {
+            kolomCari(r).forEach(c => {
                 c.querySelectorAll('mark.cari').forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
                 c.normalize();
                 if (!kata.length || r.classList.contains('sembunyi-cari')) return;
@@ -1896,104 +2549,512 @@ body.modal-ringan .bg-waves svg { animation: none; }
         rowsCek().forEach(c => {
             if (c.closest('tr')) c.closest('tr').classList.toggle('dipilih', c.checked);
         });
-        document.getElementById('jmlPilih').textContent = dipilih.length;
-        btnHapus.classList.toggle('show', dipilih.length > 0);
+        const jumlahPilih = document.getElementById('jmlPilih');
+        if (jumlahPilih) jumlahPilih.textContent = dipilih.length;
+        if (btnHapus) btnHapus.classList.toggle('show', dipilih.length > 0);
         const vis = rowsCek().filter(terlihat);
         if (cekSemua) {
+            // Checkbox header hanya tercentang jika SEMUA baris yang terlihat dipilih.
+            // Saat hanya satu/beberapa baris dipilih, checkbox header tetap kosong
+            // (tidak menampilkan tanda minus/indeterminate).
             cekSemua.checked = vis.length > 0 && vis.every(c => c.checked);
-            cekSemua.indeterminate = !cekSemua.checked && dipilih.length > 0;
+            cekSemua.indeterminate = false;
         }
     }
 
+    // Listener pilihan dipasang terpisah dari checkbox "pilih semua",
+    // sehingga checkbox per baris tetap bekerja pada tabel awal maupun hasil AJAX.
+    document.addEventListener('change', e => {
+        if (e.target && e.target.matches('.cek-row')) updatePilihan();
+    });
+
     if (cekSemua) {
-        cekSemua.addEventListener('change', () => { 
-            rowsCek().filter(terlihat).forEach(c => c.checked = cekSemua.checked); 
-            updatePilihan(); 
-        });
-        document.addEventListener('change', e => { 
-            if (e.target.classList.contains('cek-row')) updatePilihan(); 
-        });
-        document.getElementById('modalHapus').addEventListener('show.bs.modal', () => {
-            const dipilih = rowsCek().filter(c => c.checked && terlihat(c));
-            document.getElementById('hapusJumlah').textContent = dipilih.length;
-            document.getElementById('hapusSearch').value = liveSearchInput.value.trim();
-            document.getElementById('hapusIds').innerHTML = dipilih.map(c => '<input type="hidden" name="ids[]" value="' + c.value + '">').join('');
+        cekSemua.addEventListener('change', () => {
+            rowsCek().filter(terlihat).forEach(c => c.checked = cekSemua.checked);
+            updatePilihan();
         });
     }
+
+    const modalHapus = document.getElementById('modalHapus');
+    if (modalHapus) {
+        modalHapus.addEventListener('show.bs.modal', () => {
+            const dipilih = rowsCek().filter(c => c.checked && terlihat(c));
+            const jumlah = document.getElementById('hapusJumlah');
+            const inputSearch = document.getElementById('hapusSearch');
+            const wadahIds = document.getElementById('hapusIds');
+            if (jumlah) jumlah.textContent = dipilih.length;
+            if (inputSearch) inputSearch.value = liveSearchInput.value.trim();
+            if (wadahIds) {
+                wadahIds.innerHTML = dipilih.map(c => '<input type="hidden" name="ids[]" value="' + c.value + '">').join('');
+            }
+        });
+    }
+
+    // Sinkronkan keadaan tombol saat halaman pertama kali dibuka.
+    updatePilihan();
+</script>
+
+<!-- Handler mandiri tombol hapus Admin: tidak bergantung pada script LIVE dashboard -->
+<script>
+(function () {
+    function pasangAksiHapus() {
+        const tombol = document.getElementById('btnHapus');
+        if (!tombol) return; // bukan Admin
+        const jumlah = document.getElementById('jmlPilih');
+        const modal = document.getElementById('modalHapus');
+        const kotakPilihSemua = document.getElementById('cekSemua');
+
+        function daftarTerpilih() {
+            return Array.from(document.querySelectorAll('.cek-row'))
+                .filter(c => c.checked && c.closest('tr') &&
+                    c.closest('tr').style.display !== 'none' &&
+                    !c.closest('tr').classList.contains('sembunyi-cari'));
+        }
+        function perbaruiTombol() {
+            const terpilih = daftarTerpilih();
+            if (jumlah) jumlah.textContent = String(terpilih.length);
+            tombol.classList.toggle('show', terpilih.length > 0);
+            tombol.style.setProperty('display', terpilih.length ? 'inline-flex' : 'none', 'important');
+            document.querySelectorAll('.cek-row').forEach(c => {
+                const tr = c.closest('tr');
+                if (tr) tr.classList.toggle('dipilih', c.checked);
+            });
+        }
+
+        document.addEventListener('change', function (event) {
+            if (event.target && event.target.matches('.cek-row')) perbaruiTombol();
+        }, true);
+
+        if (kotakPilihSemua) {
+            kotakPilihSemua.addEventListener('change', function () {
+                document.querySelectorAll('.cek-row').forEach(c => {
+                    const tr = c.closest('tr');
+                    if (tr && tr.style.display !== 'none' && !tr.classList.contains('sembunyi-cari')) {
+                        c.checked = kotakPilihSemua.checked;
+                    }
+                });
+                perbaruiTombol();
+            });
+        }
+
+        if (modal) {
+            modal.addEventListener('show.bs.modal', function () {
+                const terpilih = daftarTerpilih();
+                const jml = document.getElementById('hapusJumlah');
+                const cari = document.getElementById('hapusSearch');
+                const wadah = document.getElementById('hapusIds');
+                if (jml) jml.textContent = String(terpilih.length);
+                const inputCari = document.getElementById('liveSearchInput');
+                if (cari && inputCari) cari.value = inputCari.value.trim();
+                if (wadah) wadah.innerHTML = terpilih.map(c =>
+                    '<input type="hidden" name="ids[]" value="' + c.value + '">'
+                ).join('');
+            });
+        }
+        perbaruiTombol();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', pasangAksiHapus, { once: true });
+    } else {
+        pasangAksiHapus();
+    }
+})();
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 (function () {
-    var G0 = <?php echo json_encode($grafik); ?>;
-    var NAMA = ['Menunggu', 'Diproses', 'Selesai', 'Ditolak'];
-    var WARNA = ['#f59e0b', '#0ea5e9', '#10b981', '#ef4444'];
+    // MONIKA: Grafik selalu DIGAMBAR UTUH dahulu, baru dianimasikan pada kanvas.
+    // Animasi kanvas tidak tergantung pada animasi internal Chart.js sehingga
+    // tidak terhenti oleh pembaruan LIVE, preferensi OS, atau resize sidebar.
+    const G0 = <?php echo json_encode($grafik); ?>;
+    const NAMA = ['Menunggu', 'Diproses', 'Selesai', 'Ditolak'];
+    const WARNA = ['#f59e0b', '#0ea5e9', '#10b981', '#ef4444'];
+    if (typeof Chart === 'undefined') {
+        console.warn('MONIKA: Chart.js belum termuat. Periksa koneksi/CDN grafik.');
+        return;
+    }
 
-    if (typeof Chart === 'undefined') return;
-
-    var css = function (n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); };
-    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const elBar = document.getElementById('chartBulan');
+    const elDonut = document.getElementById('chartStatus');
+    if (!elBar || !elDonut) return;
+    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
     Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
     Chart.defaults.font.weight = '600';
-    Chart.defaults.animation = reduce ? false : { duration: 450 };
+    Chart.defaults.animation = false;
 
-    var bar = new Chart(document.getElementById('chartBulan'), {
-        type: 'bar',
-        data: {
-            labels: G0.labels,
-            datasets: [
-                { label: NAMA[0], data: G0.menunggu, backgroundColor: WARNA[0], borderRadius: 4, maxBarThickness: 34 },
-                { label: NAMA[1], data: G0.diproses, backgroundColor: WARNA[1], borderRadius: 4, maxBarThickness: 34 },
-                { label: NAMA[2], data: G0.selesai,  backgroundColor: WARNA[2], borderRadius: 4, maxBarThickness: 34 },
-                { label: NAMA[3], data: G0.ditolak,  backgroundColor: WARNA[3], borderRadius: 4, maxBarThickness: 34 }
-            ]
-        },
-        options: {
-            responsive: true, maintainAspectRatio: false,
-            interaction: { mode: 'index', intersect: false },
-            plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, padding: 16 } } },
-            scales: {
-                x: { stacked: true, grid: { display: false } },
-                y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }
-            }
-        }
-    });
+    let bar, donut;
+    let tandaData = '';
+    let mulai = false;
+    let sudahSelesai = false;
+    let frameAnimasi = 0;
+    let frameResize = 0;
+    const DURASI_BATANG = 1250;
+    const DURASI_DONAT = 1500;
+    const easeOut = p => 1 - Math.pow(1 - p, 3);
 
-    var donut = new Chart(document.getElementById('chartStatus'), {
-        type: 'doughnut',
-        data: { labels: NAMA, datasets: [{ data: G0.rasio, backgroundColor: WARNA, borderWidth: 3 }] },
-        options: { responsive: true, maintainAspectRatio: false, cutout: '70%', plugins: { legend: { display: false } } }
-    });
+    const valid = g => g && Array.isArray(g.labels) && Array.isArray(g.rasio) &&
+        ['menunggu', 'diproses', 'selesai', 'ditolak'].every(k => Array.isArray(g[k]));
 
-    function render(g) {
+    function rapikanRingkasan(g) {
+        let totalBulan = 0;
+        [g.menunggu, g.diproses, g.selesai, g.ditolak].forEach(a =>
+            a.forEach(v => { totalBulan += Number(v) || 0; }));
+        document.getElementById('totalBulan').textContent = 'Total: ' + totalBulan;
+        const total = g.rasio.reduce((a, b) => a + (Number(b) || 0), 0);
+        document.getElementById('donutTotal').textContent = total;
+        document.getElementById('legendStatus').innerHTML = NAMA.map((n, i) => {
+            const jumlah = Number(g.rasio[i]) || 0;
+            const persen = total ? Math.round(jumlah * 100 / total) : 0;
+            return '<li><span class="dot" style="background:' + WARNA[i] + '"></span>' + n +
+                   '<span class="n">' + jumlah + '</span><span class="p">' + persen + '%</span></li>';
+        }).join('');
+    }
+
+    // Pemanggilan lama dari fungsi LIVE Dashboard tetap menggunakan nama ini.
+    function renderGrafik(g) {
+        if (!bar || !donut || !valid(g)) return;
+        const tandaBaru = JSON.stringify(g);
+        if (tandaBaru === tandaData) return;
+        tandaData = tandaBaru;
         bar.data.labels = g.labels;
         bar.data.datasets[0].data = g.menunggu;
         bar.data.datasets[1].data = g.diproses;
         bar.data.datasets[2].data = g.selesai;
         bar.data.datasets[3].data = g.ditolak;
         bar.update('none');
-
-        var total12 = 0;
-        [g.menunggu, g.diproses, g.selesai, g.ditolak].forEach(function (a) { a.forEach(function (n) { total12 += n; }); });
-        document.getElementById('totalBulan').textContent = 'Total: ' + total12;
-
-        var total = g.rasio[0] + g.rasio[1] + g.rasio[2] + g.rasio[3];
-        var d = donut.data.datasets[0];
-        d.data = total === 0 ? [1] : g.rasio;
-        d.backgroundColor = total === 0 ? [css('--border')] : WARNA;
+        const jumlah = g.rasio.reduce((a, b) => a + (Number(b) || 0), 0);
+        donut.data.datasets[0].data = jumlah ? g.rasio : [1];
+        donut.data.datasets[0].backgroundColor = jumlah ? WARNA : [css('--border')];
         donut.update('none');
-        document.getElementById('donutTotal').textContent = total;
+        rapikanRingkasan(g);
+    }
+    window.renderGrafik = renderGrafik;
 
-        document.getElementById('legendStatus').innerHTML = NAMA.map(function (n, i) {
-            var p = total ? Math.round(g.rasio[i] * 100 / total) : 0;
-            return '<li><span class="dot" style="background:' + WARNA[i] + '"></span>' + n +
-                   '<span class="n">' + g.rasio[i] + '</span><span class="p">' + p + '%</span></li>';
-        }).join('');
+    function bersihkanEfek() {
+        elBar.style.removeProperty('clip-path');
+        elBar.style.removeProperty('will-change');
+        elDonut.style.removeProperty('mask-image');
+        elDonut.style.removeProperty('-webkit-mask-image');
+        elDonut.style.removeProperty('will-change');
+    }
+    function selesaikanAnimasi() {
+        if (sudahSelesai) return;
+        sudahSelesai = true;
+        if (frameAnimasi) cancelAnimationFrame(frameAnimasi);
+        bersihkanEfek();
+        // Jangan pernah meninggalkan grafik terpotong di akhir/ketika pindah tab.
     }
 
-    window.renderGrafik = render;
-    render(G0);
+    function mulaiAnimasi() {
+        if (mulai || sudahSelesai || document.hidden || !bar || !donut) return;
+        if (!elBar.parentElement.clientWidth || !elDonut.parentElement.clientWidth) return;
+        mulai = true;
+        const mulaiPada = performance.now();
+        elBar.style.willChange = 'clip-path';
+        elDonut.style.willChange = 'mask-image';
+
+        function putarMask(sudut) {
+            // Sudut bertambah searah jarum jam dari posisi pukul 12.
+            // Karena grafik sudah utuh, mask hanya membuka bagian yang ditampilkan.
+            const a = Math.max(0, Math.min(360, sudut));
+            const gradasi = 'conic-gradient(from 0deg, #000 0deg ' + a.toFixed(2) +
+                            'deg, transparent ' + a.toFixed(2) + 'deg 360deg)';
+            elDonut.style.setProperty('mask-image', gradasi);
+            elDonut.style.setProperty('-webkit-mask-image', gradasi);
+        }
+        // Atur kondisi awal sebelum frame pertama agar pergerakan benar-benar terlihat.
+        elBar.style.clipPath = 'inset(100% 0 0 0)';
+        putarMask(0);
+
+        function gambarFrame(t) {
+            if (document.hidden) { selesaikanAnimasi(); return; }
+            const durasi = Math.max(0, t - mulaiPada);
+            const pBar = Math.min(1, durasi / DURASI_BATANG);
+            const pDonat = Math.min(1, durasi / DURASI_DONAT);
+            // Batang naik dari dasar; donat disapu memutar membentuk lingkaran.
+            elBar.style.clipPath = 'inset(' + (100 * (1 - easeOut(pBar))).toFixed(3) + '% 0 0 0)';
+            putarMask(360 * easeOut(pDonat));
+            if (pBar < 1 || pDonat < 1) frameAnimasi = requestAnimationFrame(gambarFrame);
+            else selesaikanAnimasi();
+        }
+        frameAnimasi = requestAnimationFrame(gambarFrame);
+    }
+
+    // Buat grafik sekali dengan ukuran tetap. Semua pembaruan berikutnya tetap statis.
+    function buatGrafik() {
+        if (bar || donut || !valid(G0)) return;
+        if (!elBar.parentElement.clientWidth || !elDonut.parentElement.clientWidth) return;
+        const jumlah = G0.rasio.reduce((a, b) => a + (Number(b) || 0), 0);
+        bar = new Chart(elBar, {
+            type: 'bar',
+            data: {
+                labels: G0.labels,
+                datasets: [
+                    {label:NAMA[0],data:G0.menunggu,backgroundColor:WARNA[0],borderRadius:4,maxBarThickness:34},
+                    {label:NAMA[1],data:G0.diproses,backgroundColor:WARNA[1],borderRadius:4,maxBarThickness:34},
+                    {label:NAMA[2],data:G0.selesai, backgroundColor:WARNA[2],borderRadius:4,maxBarThickness:34},
+                    {label:NAMA[3],data:G0.ditolak, backgroundColor:WARNA[3],borderRadius:4,maxBarThickness:34}
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false, animation: false,
+                interaction: {mode:'index', intersect:false},
+                plugins: {legend:{position:'bottom',labels:{usePointStyle:true,boxWidth:8,padding:16}}},
+                scales: {x:{stacked:true,grid:{display:false}},y:{stacked:true,beginAtZero:true,ticks:{precision:0}}}
+            }
+        });
+        donut = new Chart(elDonut, {
+            type: 'doughnut',
+            data: {labels:NAMA,datasets:[{data:jumlah ? G0.rasio : [1],
+                   backgroundColor:jumlah ? WARNA : [css('--border')],borderWidth:3}]},
+            options: {responsive:true, maintainAspectRatio:false, animation:false, cutout:'70%',
+                      plugins:{legend:{display:false}}}
+        });
+        tandaData = JSON.stringify(G0);
+        rapikanRingkasan(G0);
+        // Tunggu dua frame setelah kanvas ada dan ukurannya stabil.
+        requestAnimationFrame(() => requestAnimationFrame(mulaiAnimasi));
+    }
+
+    // Waktu masuk / refresh: tunggu kanvas terukur (tanpa memaksa reload).
+    let percobaan = 0;
+    function siap() {
+        if (bar || donut) return;
+        if (elBar.parentElement.clientWidth && elDonut.parentElement.clientWidth) {
+            buatGrafik();
+        } else if (++percobaan < 35) {
+            setTimeout(siap, 70);
+        }
+    }
+    siap();
+    window.addEventListener('load', siap, {once:true});
+
+    function ukuranBaru() {
+        if (!bar || !donut || document.hidden) return;
+        if (frameResize) cancelAnimationFrame(frameResize);
+        frameResize = requestAnimationFrame(() => {
+            if (elBar.parentElement.clientWidth > 0) bar.resize();
+            if (elDonut.parentElement.clientWidth > 0) donut.resize();
+            frameResize = 0;
+        });
+    }
+    window.addEventListener('resize', ukuranBaru, {passive:true});
+    document.addEventListener('transitionend', e => {
+        if (e.propertyName === 'width' || e.propertyName === 'padding-left') ukuranBaru();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            if (!bar || !donut) siap();
+            else if (!mulai && !sudahSelesai) mulaiAnimasi();
+            else ukuranBaru();
+        } else if (mulai) selesaikanAnimasi();
+    });
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(ukuranBaru).catch(() => {});
+    }
 })();
 </script>
+
+
+<!-- Handler mandiri catatan internal: tetap bekerja pada baris awal maupun hasil LIVE/AJAX. -->
+<script>
+(function () {
+    'use strict';
+    const modalEl = document.getElementById('modalCatatanMini');
+    const form = document.getElementById('formCatatanMini');
+    const input = document.getElementById('catatanMiniInput');
+    const error = document.getElementById('catatanMiniError');
+    const idField = document.getElementById('catatanMiniId');
+    const saveButton = document.getElementById('catatanMiniSimpan');
+
+    if (!modalEl || !form || !input || !error || !idField || !saveButton) {
+        console.error('MONIKA: elemen editor catatan tidak lengkap.');
+        return;
+    }
+    if (!window.bootstrap || !bootstrap.Modal) {
+        console.error('MONIKA: Bootstrap Modal belum termuat.');
+        return;
+    }
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest('.catatan-mini-edit');
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        idField.value = button.dataset.id || '';
+        input.value = button.dataset.catatan || '';
+        error.textContent = '';
+        error.style.display = 'none';
+        modal.show();
+    }, true);
+
+    modalEl.addEventListener('shown.bs.modal', function () {
+        input.focus();
+    });
+
+    form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (saveButton.disabled) return;
+        saveButton.disabled = true;
+        error.textContent = '';
+        error.style.display = 'none';
+
+        try {
+            const response = await fetch(window.location.pathname + window.location.search, {
+                method: 'POST',
+                body: new FormData(form),
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            const result = await response.json();
+            if (!response.ok || !result.ok) {
+                throw new Error(result.pesan || 'Catatan gagal disimpan.');
+            }
+
+            // Perbarui tampilan lokal segera; polling LIVE tetap akan menyelaraskan baris.
+            const id = idField.value;
+            document.querySelectorAll('.catatan-mini-edit').forEach(function (button) {
+                if (button.dataset.id !== id) return;
+                button.dataset.catatan = input.value;
+                button.title = input.value.trim()
+                    ? 'Klik untuk melihat atau mengedit catatan'
+                    : 'Klik untuk menambahkan catatan';
+                const text = button.parentElement.querySelector('.catatan-mini-text');
+                if (text) text.textContent = input.value.trim() || '-';
+            });
+
+            modal.hide();
+            const toast = document.getElementById('liveToast');
+            if (toast) {
+                toast.innerHTML = '<i class="bi bi-check-circle-fill"></i> Catatan berhasil disimpan';
+                toast.classList.add('show');
+                window.setTimeout(() => toast.classList.remove('show'), 4000);
+            }
+        } catch (err) {
+            error.textContent = err.message || 'Terjadi kesalahan saat menyimpan catatan.';
+            error.style.display = 'block';
+        } finally {
+            saveButton.disabled = false;
+        }
+    });
+})();
+</script>
+
+
+<!-- MONIKA_PDF_HANDLER_INDEPENDENT_V2: handler pratinjau PDF terpisah dari script dashboard utama. -->
+<style>
+#modalLihatPDF.monika-pdf-fallback { display:none; position:fixed; inset:0; z-index:20000; padding:24px; background:rgba(15,23,42,.55); overflow:auto; }
+#modalLihatPDF.monika-pdf-fallback.monika-pdf-open { display:block; }
+#modalLihatPDF.monika-pdf-fallback .modal-dialog { width:min(1180px, calc(100vw - 32px)); max-width:none; margin:0 auto; }
+#modalLihatPDF.monika-pdf-fallback .modal-content { height:90vh; min-height:420px; display:flex; flex-direction:column; overflow:hidden; background:#fff; border-radius:16px; }
+#modalLihatPDF.monika-pdf-fallback .modal-body { flex:1; min-height:0; overflow:hidden; background:#343434; }
+#modalLihatPDF.monika-pdf-fallback #frameLihatPDF { display:block; width:100%; height:100%; border:0; background:#fff; }
+body.monika-pdf-no-scroll { overflow:hidden !important; }
+</style>
+<script>
+(function () {
+    'use strict';
+
+    var modalEl = document.getElementById('modalLihatPDF');
+    var frame = document.getElementById('frameLihatPDF');
+    var loading = document.getElementById('pdfMemuat');
+    if (!modalEl || !frame) {
+        console.error('MONIKA PDF: elemen modal atau iframe tidak ditemukan.');
+        return;
+    }
+
+    var bootstrapModal = null;
+    if (window.bootstrap && window.bootstrap.Modal) {
+        try {
+            bootstrapModal = window.bootstrap.Modal.getOrCreateInstance(modalEl);
+        } catch (err) {
+            console.error('MONIKA PDF: gagal menyiapkan Bootstrap Modal.', err);
+        }
+    }
+
+    function openPreview(url) {
+        if (!url) {
+            window.alert('Alamat dokumen PDF tidak ditemukan pada data permohonan.');
+            return;
+        }
+        if (loading) loading.hidden = false;
+        document.body.classList.add('pdf-aktif', 'monika-pdf-no-scroll');
+
+        // Atur alamat lebih dahulu, lalu tampilkan modal.
+        frame.src = url + (url.indexOf('#') === -1 ? '#toolbar=1&navpanes=0&view=FitH' : '');
+
+        if (bootstrapModal) {
+            bootstrapModal.show();
+        } else {
+            // Fallback jika Bootstrap JS gagal dimuat.
+            modalEl.classList.add('monika-pdf-fallback', 'monika-pdf-open');
+            modalEl.style.display = 'block';
+            modalEl.removeAttribute('aria-hidden');
+            modalEl.setAttribute('aria-modal', 'true');
+            modalEl.setAttribute('role', 'dialog');
+        }
+    }
+
+    function closePreview() {
+        if (bootstrapModal) {
+            bootstrapModal.hide();
+        } else {
+            modalEl.classList.remove('monika-pdf-open');
+            modalEl.setAttribute('aria-hidden', 'true');
+            modalEl.removeAttribute('aria-modal');
+            modalEl.style.display = '';
+        }
+        frame.src = 'about:blank';
+        if (loading) loading.hidden = true;
+        document.body.classList.remove('pdf-aktif', 'monika-pdf-no-scroll');
+    }
+
+    // Capture phase: tetap menangkap klik meskipun script dashboard utama bermasalah.
+    document.addEventListener('click', function (event) {
+        var target = event.target && event.target.closest
+            ? event.target
+            : (event.target && event.target.parentElement);
+        var button = target && target.closest ? target.closest('.btn-lihat-pdf') : null;
+
+        if (button) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+            openPreview(button.getAttribute('data-pdf-url') || '');
+            return;
+        }
+
+        if (event.target === modalEl || (target && target.closest('[data-bs-dismiss="modal"]') && modalEl.contains(target))) {
+            if (modalEl.classList.contains('monika-pdf-open') || modalEl.classList.contains('show')) {
+                closePreview();
+            }
+        }
+    }, true);
+
+    frame.addEventListener('load', function () {
+        if (loading) loading.hidden = true;
+    });
+
+    modalEl.addEventListener('hidden.bs.modal', function () {
+        frame.src = 'about:blank';
+        if (loading) loading.hidden = true;
+        document.body.classList.remove('pdf-aktif', 'monika-pdf-no-scroll');
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && modalEl.classList.contains('monika-pdf-open')) {
+            closePreview();
+        }
+    });
+})();
+</script>
+
+
+<div class="live-toast" id="liveToast" role="status" aria-live="polite"></div>
+<script src="../assets/js/monika-theme-sync.js?v=2"></script>
 </body>
 </html>

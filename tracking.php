@@ -236,6 +236,106 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 
 <!-- Latar -->
 <div class="scroll-progress" id="scrollProgress"></div>
+
+<style>
+/* LATAR HALAMAN MONIKA - identik dengan index.php */
+/* ---------- LATAR ---------- */
+.bg-aurora {
+    position: fixed; inset: 0; z-index: -3;
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .30) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .26) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(52, 211, 153, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(244, 114, 182, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+[data-theme="dark"] .bg-aurora {
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .38) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .28) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(16, 185, 129, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(236, 72, 153, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+.bg-fade { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 38%, transparent 35%, var(--bg) 110%); opacity: .55; }
+.scroll-progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--grad); z-index: 2000; }
+
+.bg-waves { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; z-index: -2; pointer-events: none; overflow: hidden; contain: strict; }
+.bg-waves svg { position: absolute; left: 0; bottom: 0; width: 200%; height: 100%; will-change: transform; }
+.bg-waves .w1 { animation: waveX 26s linear infinite; }
+.bg-waves .w2 { animation: waveX 38s linear infinite reverse; opacity: .8; }
+@keyframes waveX { to { transform: translateX(-50%); } }
+
+
+/* =======================================================
+   TAMBAHAN LATAR: profesional, bersih & ringan
+   - garis kontur halus (statis), cahaya menyapu pelan,
+     bola cahaya lembut, titik jaringan tipis
+   - hanya transform & opacity, tanpa blur / filter berat
+   ======================================================= */
+.bg-fade { opacity: .35; }
+
+/* 1. Garis kontur topografi: memudar di tengah agar konten tetap bersih */
+.contour { position: fixed; inset: -4%; z-index: -3; pointer-events: none; opacity: .9;
+    -webkit-mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+            mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+    animation: contourDrift 70s ease-in-out infinite alternate; will-change: transform; }
+.contour svg { width: 100%; height: 100%; display: block; }
+.contour path { fill: none; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.contour .c-a path { stroke: rgba(99, 102, 241, .20); }
+.contour .c-b path { stroke: rgba(6, 182, 212, .20); }
+[data-theme="dark"] .contour .c-a path { stroke: rgba(165, 180, 252, .16); }
+[data-theme="dark"] .contour .c-b path { stroke: rgba(125, 211, 252, .15); }
+@keyframes contourDrift { to { transform: translate3d(-14px, 12px, 0); } }
+
+/* 2. Bola cahaya lembut */
+.orb { position: fixed; border-radius: 50%; z-index: -3; pointer-events: none; will-change: transform; }
+.orb.o1 { width: 46vmax; height: 46vmax; left: -16vmax; top: 18vh; background: radial-gradient(circle, rgba(99, 102, 241, .15), transparent 65%); animation: orbA 30s ease-in-out infinite alternate; }
+.orb.o2 { width: 42vmax; height: 42vmax; right: -14vmax; top: -12vmax; background: radial-gradient(circle, rgba(6, 182, 212, .17), transparent 65%); animation: orbB 34s ease-in-out infinite alternate; }
+[data-theme="dark"] .orb.o1 { background: radial-gradient(circle, rgba(99, 102, 241, .25), transparent 65%); }
+[data-theme="dark"] .orb.o2 { background: radial-gradient(circle, rgba(6, 182, 212, .22), transparent 65%); }
+@keyframes orbA { to { transform: translate3d(7vw, 8vh, 0) scale(1.08); } }
+@keyframes orbB { to { transform: translate3d(-7vw, 10vh, 0) scale(1.07); } }
+
+/* 3. Sapuan cahaya diagonal yang sangat halus */
+.sweep { position: fixed; top: -20%; left: -40%; width: 38vw; height: 140%; z-index: -2; pointer-events: none; will-change: transform;
+    background: linear-gradient(100deg, transparent, rgba(99, 102, 241, .07), rgba(6, 182, 212, .06), transparent);
+    transform: translateX(0) skewX(-18deg); animation: sweepX 22s ease-in-out infinite; }
+[data-theme="dark"] .sweep { background: linear-gradient(100deg, transparent, rgba(165, 180, 252, .06), rgba(125, 211, 252, .05), transparent); }
+@keyframes sweepX { 0% { transform: translateX(0) skewX(-18deg); } 55%, 100% { transform: translateX(420%) skewX(-18deg); } }
+
+/* 4. Titik jaringan tipis (canvas ringan) */
+#netCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+
+@media (max-width: 600px) { .orb.o2, .sweep { display: none; } .contour { opacity: .7; } }
+@media print { .contour, .orb, .sweep, #netCanvas { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { .contour, .orb, .sweep { animation: none !important; } }
+
+
+/* Keterbacaan khusus kode tracking di kedua tema */
+.code-value, .code-pill span, #kodeText { overflow-wrap: anywhere; }
+[data-theme="dark"] .code-box {
+    background: linear-gradient(135deg, rgba(99, 102, 241, .22), rgba(6, 182, 212, .12));
+    border-color: #a5b4fc;
+}
+[data-theme="dark"] .code-box .code-label { color: #cbd5e1; }
+[data-theme="dark"] .code-box .code-value { color: #c7d2fe; }
+[data-theme="dark"] .code-pill {
+    color: #c7d2fe;
+    border-color: #a5b4fc;
+    background: rgba(99, 102, 241, .15);
+}
+.code-pill { max-width: 100%; }
+[data-theme="dark"] .recent button.chip { border-color: rgba(165,180,252,.3); }
+@media print {
+    .contour, .orb, .sweep, #netCanvas, .bg-waves, .bg-fade { display: none !important; }
+}
+
+</style>
+
 <div class="bg-aurora"></div>
 <div class="bg-waves" aria-hidden="true">
     <svg class="w2" viewBox="0 0 2400 200" preserveAspectRatio="none"><defs><linearGradient id="wg2" x1="0" x2="1"><stop offset="0" stop-color="#6366f1" stop-opacity=".16"/><stop offset=".5" stop-color="#06b6d4" stop-opacity=".16"/><stop offset="1" stop-color="#34d399" stop-opacity=".14"/></linearGradient></defs>
@@ -244,6 +344,12 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
         <path fill="url(#wg1)" d="M0 140 C 150 100 350 190 600 140 S 1050 90 1200 140 S 1550 190 1800 140 S 2250 90 2400 140 V200 H0Z"/></svg>
 </div>
 <div class="bg-fade"></div>
+<!-- Background dekoratif MONIKA: tidak mengubah form, tautan, atau database -->
+<div class="orb o1" aria-hidden="true"></div>
+<div class="orb o2" aria-hidden="true"></div>
+<div class="contour" id="contour" aria-hidden="true"></div>
+<div class="sweep" aria-hidden="true"></div>
+<canvas id="netCanvas" aria-hidden="true"></canvas>
 
 <canvas id="confetti"></canvas>
 
@@ -475,12 +581,12 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
         const cv = $('#confetti'), ctx = cv.getContext('2d');
         const resize = () => { cv.width = innerWidth; cv.height = innerHeight; }; resize(); addEventListener('resize', resize);
         const colors = ['#6366f1', '#06b6d4', '#34d399', '#f472b6', '#fb923c', '#fde047'];
-        const ps = Array.from({ length: 140 }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: colors[Math.random() * colors.length | 0], vy: 2 + Math.random() * 4, vx: -2 + Math.random() * 4, r: Math.random() * 6, vr: -.2 + Math.random() * .4 }));
+        const ps = Array.from({ length: (innerWidth <= 768 ? 45 : 80) }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5, w: 6 + Math.random() * 6, h: 8 + Math.random() * 8, c: colors[Math.random() * colors.length | 0], vy: 2 + Math.random() * 4, vx: -2 + Math.random() * 4, r: Math.random() * 6, vr: -.2 + Math.random() * .4 }));
         const t0 = performance.now();
         (function frame(t) {
             ctx.clearRect(0, 0, cv.width, cv.height);
             ps.forEach(p => { p.x += p.vx; p.y += p.vy; p.r += p.vr; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h); ctx.restore(); });
-            if (t - t0 < 4200) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
+            if (t - t0 < 3200) requestAnimationFrame(frame); else ctx.clearRect(0, 0, cv.width, cv.height);
         })(t0);
     }
 
@@ -490,4 +596,10 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
 })();
 </script>
 
+
+
+
+
+
+<script defer src="assets/js/monika-background-lite.js?v=1"></script>
 <?php include 'includes/footer.php'; ?>

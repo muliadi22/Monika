@@ -1,5 +1,7 @@
 <?php 
 // ajukan_permohonan.php
+session_start();
+if (empty($_SESSION['csrf_pengajuan'])) { $_SESSION['csrf_pengajuan'] = bin2hex(random_bytes(32)); }
 require_once 'config/database.php';
 
 // ==========================================================
@@ -215,6 +217,29 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 .file-chip .info b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-chip .info small { color: var(--muted); }
 
+/* Peringatan khusus berkas wajib: tidak mengubah layout formulir lain */
+.dropzone.upload-invalid {
+    border-color: var(--danger) !important;
+    background: rgba(239, 68, 68, .07) !important;
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, .10);
+}
+.dropzone.upload-invalid .dz-icon { color: var(--danger); }
+.upload-error {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 11px 14px;
+    border: 1px solid rgba(239,68,68,.3);
+    border-radius: 12px;
+    background: rgba(239,68,68,.09);
+    color: var(--danger);
+    font-weight: 600;
+    font-size: .85rem;
+}
+.upload-error.show { display: flex; }
+.dropzone:focus-within { outline: 2px solid var(--primary); outline-offset: 3px; }
+
 /* Review */
 .review-group { background: var(--field); border: 1px solid var(--field-border); border-radius: 18px; padding: 16px 18px; margin-bottom: 14px; }
 .review-group h6 { font-weight: 800; font-size: .85rem; text-transform: uppercase; letter-spacing: .5px; color: var(--primary); display: flex; justify-content: space-between; align-items: center; }
@@ -251,14 +276,127 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 
 <script>
     try {
-        const saved = localStorage.getItem('eicv-theme') || 'light';
+        const saved = localStorage.getItem('eicv-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
         document.documentElement.setAttribute('data-theme', saved);
         document.documentElement.setAttribute('data-bs-theme', saved);
     } catch (e) {}
 </script>
 
 <div class="scroll-progress" id="scrollProgress"></div>
+
+<style>
+/* LATAR HALAMAN MONIKA - identik dengan index.php */
+/* ---------- LATAR ---------- */
+.bg-aurora {
+    position: fixed; inset: 0; z-index: -3;
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .30) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .26) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(52, 211, 153, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(244, 114, 182, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+[data-theme="dark"] .bg-aurora {
+    background:
+        radial-gradient(60% 55% at 12% 8%,  rgba(99, 102, 241, .38) 0%, transparent 60%),
+        radial-gradient(55% 50% at 92% 22%, rgba(6, 182, 212, .28) 0%, transparent 62%),
+        radial-gradient(55% 50% at 78% 95%, rgba(16, 185, 129, .20) 0%, transparent 60%),
+        radial-gradient(50% 45% at 8% 88%,  rgba(236, 72, 153, .16) 0%, transparent 60%),
+        linear-gradient(160deg, var(--bg-2), var(--bg) 55%);
+    background-size: 150% 150%, 150% 150%, 150% 150%, 150% 150%, 100% 100%;
+}
+.bg-fade { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 38%, transparent 35%, var(--bg) 110%); opacity: .55; }
+.scroll-progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: var(--grad); z-index: 2000; }
+
+.bg-waves { position: fixed; left: 0; right: 0; bottom: 0; height: 30vh; z-index: -2; pointer-events: none; overflow: hidden; contain: strict; }
+.bg-waves svg { position: absolute; left: 0; bottom: 0; width: 200%; height: 100%; will-change: transform; }
+.bg-waves .w1 { animation: waveX 26s linear infinite; }
+.bg-waves .w2 { animation: waveX 38s linear infinite reverse; opacity: .8; }
+@keyframes waveX { to { transform: translateX(-50%); } }
+
+
+/* =======================================================
+   TAMBAHAN LATAR: profesional, bersih & ringan
+   - garis kontur halus (statis), cahaya menyapu pelan,
+     bola cahaya lembut, titik jaringan tipis
+   - hanya transform & opacity, tanpa blur / filter berat
+   ======================================================= */
+.bg-fade { opacity: .35; }
+
+/* 1. Garis kontur topografi: memudar di tengah agar konten tetap bersih */
+.contour { position: fixed; inset: -4%; z-index: -3; pointer-events: none; opacity: .9;
+    -webkit-mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+            mask-image: radial-gradient(ellipse 62% 55% at 50% 42%, transparent 18%, #000 92%);
+    animation: contourDrift 70s ease-in-out infinite alternate; will-change: transform; }
+.contour svg { width: 100%; height: 100%; display: block; }
+.contour path { fill: none; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.contour .c-a path { stroke: rgba(99, 102, 241, .20); }
+.contour .c-b path { stroke: rgba(6, 182, 212, .20); }
+[data-theme="dark"] .contour .c-a path { stroke: rgba(165, 180, 252, .16); }
+[data-theme="dark"] .contour .c-b path { stroke: rgba(125, 211, 252, .15); }
+@keyframes contourDrift { to { transform: translate3d(-14px, 12px, 0); } }
+
+/* 2. Bola cahaya lembut */
+.orb { position: fixed; border-radius: 50%; z-index: -3; pointer-events: none; will-change: transform; }
+.orb.o1 { width: 46vmax; height: 46vmax; left: -16vmax; top: 18vh; background: radial-gradient(circle, rgba(99, 102, 241, .15), transparent 65%); animation: orbA 30s ease-in-out infinite alternate; }
+.orb.o2 { width: 42vmax; height: 42vmax; right: -14vmax; top: -12vmax; background: radial-gradient(circle, rgba(6, 182, 212, .17), transparent 65%); animation: orbB 34s ease-in-out infinite alternate; }
+[data-theme="dark"] .orb.o1 { background: radial-gradient(circle, rgba(99, 102, 241, .25), transparent 65%); }
+[data-theme="dark"] .orb.o2 { background: radial-gradient(circle, rgba(6, 182, 212, .22), transparent 65%); }
+@keyframes orbA { to { transform: translate3d(7vw, 8vh, 0) scale(1.08); } }
+@keyframes orbB { to { transform: translate3d(-7vw, 10vh, 0) scale(1.07); } }
+
+/* 3. Sapuan cahaya diagonal yang sangat halus */
+.sweep { position: fixed; top: -20%; left: -40%; width: 38vw; height: 140%; z-index: -2; pointer-events: none; will-change: transform;
+    background: linear-gradient(100deg, transparent, rgba(99, 102, 241, .07), rgba(6, 182, 212, .06), transparent);
+    transform: translateX(0) skewX(-18deg); animation: sweepX 22s ease-in-out infinite; }
+[data-theme="dark"] .sweep { background: linear-gradient(100deg, transparent, rgba(165, 180, 252, .06), rgba(125, 211, 252, .05), transparent); }
+@keyframes sweepX { 0% { transform: translateX(0) skewX(-18deg); } 55%, 100% { transform: translateX(420%) skewX(-18deg); } }
+
+/* 4. Titik jaringan tipis (canvas ringan) */
+#netCanvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -2; pointer-events: none; }
+
+@media (max-width: 600px) { .orb.o2, .sweep { display: none; } .contour { opacity: .7; } }
+@media print { .contour, .orb, .sweep, #netCanvas { display: none !important; } }
+@media (prefers-reduced-motion: reduce) { .contour, .orb, .sweep { animation: none !important; } }
+
+
+/* Keterbacaan khusus kode tracking di kedua tema */
+.code-value, .code-pill span, #kodeText { overflow-wrap: anywhere; }
+[data-theme="dark"] .code-box {
+    background: linear-gradient(135deg, rgba(99, 102, 241, .22), rgba(6, 182, 212, .12));
+    border-color: #a5b4fc;
+}
+[data-theme="dark"] .code-box .code-label { color: #cbd5e1; }
+[data-theme="dark"] .code-box .code-value { color: #c7d2fe; }
+[data-theme="dark"] .code-pill {
+    color: #c7d2fe;
+    border-color: #a5b4fc;
+    background: rgba(99, 102, 241, .15);
+}
+.code-pill { max-width: 100%; }
+[data-theme="dark"] .recent button.chip { border-color: rgba(165,180,252,.3); }
+@media print {
+    .contour, .orb, .sweep, #netCanvas, .bg-waves, .bg-fade { display: none !important; }
+}
+
+</style>
+
 <div class="bg-aurora"></div>
+<div class="bg-waves" aria-hidden="true">
+    <svg class="w2" viewBox="0 0 2400 200" preserveAspectRatio="none"><defs><linearGradient id="wg2" x1="0" x2="1"><stop offset="0" stop-color="#6366f1" stop-opacity=".16"/><stop offset=".5" stop-color="#06b6d4" stop-opacity=".16"/><stop offset="1" stop-color="#34d399" stop-opacity=".14"/></linearGradient></defs>
+        <path fill="url(#wg2)" d="M0 110 C 200 60 400 160 600 110 S 1000 60 1200 110 S 1600 160 1800 110 S 2200 60 2400 110 V200 H0Z"/></svg>
+    <svg class="w1" viewBox="0 0 2400 200" preserveAspectRatio="none"><defs><linearGradient id="wg1" x1="0" x2="1"><stop offset="0" stop-color="#6366f1" stop-opacity=".22"/><stop offset=".5" stop-color="#06b6d4" stop-opacity=".2"/><stop offset="1" stop-color="#f472b6" stop-opacity=".16"/></linearGradient></defs>
+        <path fill="url(#wg1)" d="M0 140 C 150 100 350 190 600 140 S 1050 90 1200 140 S 1550 190 1800 140 S 2250 90 2400 140 V200 H0Z"/></svg>
+</div>
+<div class="bg-fade"></div>
+<!-- Background dekoratif MONIKA: tidak mengubah form, tautan, atau database -->
+<div class="orb o1" aria-hidden="true"></div>
+<div class="orb o2" aria-hidden="true"></div>
+<div class="contour" id="contour" aria-hidden="true"></div>
+<div class="sweep" aria-hidden="true"></div>
+<canvas id="netCanvas" aria-hidden="true"></canvas>
 
 <div class="topbar">
     <a href="index.php" class="back-link"><i class="bi bi-arrow-left-short fs-4"></i> Kembali ke Beranda</a>
@@ -283,6 +421,7 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 
         <div class="form-body">
             <form action="proses_ajukan.php" method="POST" enctype="multipart/form-data" id="mainForm" novalidate>
+                <input type="hidden" name="csrf_pengajuan" value="<?php echo htmlspecialchars($_SESSION['csrf_pengajuan'], ENT_QUOTES, 'UTF-8'); ?>">
 
                 <!-- ============ STEP 1 ============ -->
                 <section class="panel active" data-title="Data Pemohon & Klinik">
@@ -376,7 +515,7 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
                             <input type="url" class="form-control" id="link_dokumentasi" name="link_dokumentasi" placeholder="https://" required>
                             <label for="link_dokumentasi">Link Dokumentasi Penyuntikan (Google Drive)</label>
                         </div>
-                        <div class="err-msg">Link dokumentasi wajib diisi.</div>
+                        <div class="err-msg">Masukkan URL Google Drive yang diawali http:// atau https://.</div>
                     </div>
                     <!-- ======================================================== -->
                 </section>
@@ -494,13 +633,17 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
                 <!-- ============ STEP 4 ============ -->
                 <section class="panel" data-title="Dokumen & Konfirmasi">
                     <div class="panel-title"><i class="bi bi-cloud-arrow-up text-primary me-2"></i>Dokumen &amp; Konfirmasi</div>
-                    <div class="panel-sub">Unggah file penerbitan EICV, lalu periksa kembali data Anda.</div>
+                    <div class="panel-sub">Unggah Berkas Permohonan.</div>
 
                     <div class="dropzone" id="dropzone">
-                        <input type="file" name="file_syarat" id="fileInput" accept=".pdf,.jpg,.jpeg,.png">
+                        <input type="file" name="file_syarat" id="fileInput" accept=".pdf,application/pdf" required aria-describedby="fileError">
                         <i class="bi bi-cloud-arrow-up-fill dz-icon"></i>
                         <div class="fw-bold mt-2">Tarik &amp; lepas file di sini</div>
-                        <div class="text-muted small">atau klik untuk memilih &bull; PDF / JPG / PNG &bull; maks. 5 MB</div>
+                        <div class="text-muted small">atau klik untuk memilih &bull; PDF saja &bull; maks. 5 MB</div>
+                    </div>
+                    <div class="upload-error" id="fileError" role="alert" aria-live="polite">
+                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                        <span id="fileErrorText">Berkas permohonan wajib diunggah sebelum dikirim.</span>
                     </div>
                     <div class="file-chip" id="fileChip">
                         <div class="thumb" id="fileThumb"><i class="bi bi-file-earmark-check"></i></div>
@@ -597,7 +740,7 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
     } 
 
     function validateStep(i) { let first = null; $$('input[required]', panels[i]).forEach(f => { if (!validateField(f) && !first) first = f; });
-        if (first) { first.focus(); toast('Mohon lengkapi isian yang ditandai merah (URL wajib pakai http/https)'); return false; }
+        if (first) { first.focus(); toast('Mohon lengkapi isian yang ditandai merah'); return false; }
         return true;
     }
 
@@ -790,24 +933,63 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 
     /* === LOGIKA FILE UPLOAD === */
     const fileInput = $('#fileInput'), dz = $('#dropzone'), chip = $('#fileChip');
-    const MAX = 5 * 1024 * 1024, OK_EXT = ['pdf', 'jpg', 'jpeg', 'png'];
+    const MAX = 5 * 1024 * 1024, OK_EXT = ['pdf'];
     const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
-    function clearFile() { fileInput.value = ''; chip.classList.remove('show'); dz.style.display = ''; }
+    // Unggahan wajib. Saat gagal, beri tanda merah dan gulir ke kotak unggah.
+    function clearUploadError() {
+        dz.classList.remove('upload-invalid');
+        fileInput.removeAttribute('aria-invalid');
+        $('#fileError').classList.remove('show');
+    }
+    function showUploadError(message) {
+        $('#fileErrorText').textContent = message;
+        $('#fileError').classList.add('show');
+        dz.classList.add('upload-invalid');
+        fileInput.setAttribute('aria-invalid', 'true');
+        toast(message);
+        // Setelah user menekan Kirim di bawah ringkasan, kembali ke area upload.
+        requestAnimationFrame(() => dz.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+    }
+    function clearFile() {
+        fileInput.value = '';
+        chip.classList.remove('show');
+        dz.style.display = '';
+        clearUploadError();
+    }
     function showFile(f) {
         const ext = f.name.split('.').pop().toLowerCase();
-        if (!OK_EXT.includes(ext)) { clearFile(); toast('Format tidak didukung (PDF/JPG/PNG).'); return; }
-        if (f.size > MAX) { clearFile(); toast('Ukuran file melebihi 5 MB'); return; }
+        if (!OK_EXT.includes(ext)) { clearFile(); showUploadError('Format berkas harus PDF.'); return; }
+        if (f.size > MAX) { clearFile(); showUploadError('Ukuran berkas maksimal 5 MB. Silakan pilih file lebih kecil.'); return; }
+        if (f.size === 0) { clearFile(); showUploadError('Berkas kosong. Silakan pilih file lain.'); return; }
+        clearUploadError();
         $('#fileName').textContent = f.name; $('#fileSize').textContent = fmtSize(f.size) + ' • ' + ext.toUpperCase();
         const th = $('#fileThumb');
-        if (['jpg', 'jpeg', 'png'].includes(ext)) { const img = new Image(); img.src = URL.createObjectURL(f); th.innerHTML = ''; th.appendChild(img); }
-        else th.innerHTML = '<i class="bi bi-file-earmark-pdf-fill"></i>';
+        th.innerHTML = '<i class="bi bi-file-earmark-pdf-fill"></i>';
         chip.classList.add('show'); dz.style.display = 'none';
     }
-    fileInput.addEventListener('change', () => { if (fileInput.files[0]) showFile(fileInput.files[0]); });
+    fileInput.addEventListener('change', () => {
+        if (fileInput.files[0]) showFile(fileInput.files[0]);
+        else clearFile();
+    });
     $('#fileRemove').addEventListener('click', clearFile);
 
     form.addEventListener('submit', e => {
         for (let i = 0; i < panels.length - 1; i++) { if (!validateStep(i)) { e.preventDefault(); goTo(i, true); return; } }
+        const f = fileInput.files[0];
+        if (!f) {
+            e.preventDefault();
+            if (cur !== panels.length - 1) goTo(panels.length - 1);
+            showUploadError('Berkas permohonan wajib diunggah sebelum dikirim.');
+            return;
+        }
+        const ext = f.name.split('.').pop().toLowerCase();
+        if (!OK_EXT.includes(ext) || f.size > MAX || f.size === 0) {
+            e.preventDefault();
+            if (cur !== panels.length - 1) goTo(panels.length - 1);
+            showUploadError('Pilih berkas PDF yang valid dengan ukuran maksimal 5 MB.');
+            return;
+        }
+        clearUploadError();
         btnSubmit.querySelector('.btn-label').innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Mengirim…';
         try { localStorage.removeItem(DRAFT_KEY); } catch (err) {}
     });
@@ -820,4 +1002,10 @@ body { background: var(--bg) !important; color: var(--text); transition: backgro
 })();
 </script>
 
+
+
+
+
+
+<script defer src="assets/js/monika-background-lite.js?v=1"></script>
 <?php include 'includes/footer.php'; ?>

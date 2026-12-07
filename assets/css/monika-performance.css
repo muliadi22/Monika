@@ -1,0 +1,52 @@
+/* MONIKA e-ICV: optimasi visual responsif, tidak mempengaruhi data atau alur aplikasi */
+/* Kontrol sentuh lebih nyaman dan teks panjang tidak memotong layout. */
+html { -webkit-text-size-adjust: 100%; }
+img { max-width: 100%; }
+#netCanvas { pointer-events: none; }
+@media (hover: none) {
+  .glass-card:hover, .menu-card:hover { transform: none !important; }
+  .menu-card:hover .cta i { transform: none !important; }
+}
+@media (max-width: 991.98px) {
+  /* Beban blur dan tekstur fullscreen dikurangi pada tablet/HP. */
+  .glass-card, .success-card, .pdf-card, .icon-btn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .sweep, .orb.o2 { display: none !important; }
+  .contour { animation: none !important; opacity: .70 !important; will-change: auto !important; }
+}
+@media (max-width: 767.98px) {
+  /* Ombak dan partikel tetap tampak halus tanpa pekerjaan animasi per frame. */
+  .bg-waves .w2, #netCanvas { display: none !important; }
+  .bg-waves .w1 { animation: none !important; transform: none !important; will-change: auto !important; }
+  .orb.o1 { animation: none !important; will-change: auto !important; }
+  .nav-modern { grid-template-columns: minmax(0, 1fr) auto !important; }
+  .nav-modern .brand { min-width: 0; }
+  .nav-modern .nav-right { grid-column: 2 !important; }
+  .hero-logos .logo-chip img { max-width: min(42vw, 210px) !important; }
+  .monika-title .brand-big { font-size: clamp(2.75rem, 13.5vw, 5.7rem) !important; }
+  .faq-q { gap: 12px; }
+  .faq-q i { flex: 0 0 30px !important; }
+  .form-shell, .wrap { min-width: 0; }
+  .review-row, .res-head { min-width: 0; }
+  .code-pill { max-width: 100%; min-width: 0; }
+  .code-pill span, #kodeText, .code-value { overflow-wrap: anywhere; word-break: break-word; }
+}
+@media (max-width: 480px) {
+  .hero-logos { gap: 12px; }
+  .nav-modern .brand { font-size: .95rem !important; }
+  .nav-modern .icon-btn { width: 38px; height: 38px; }
+  .stepper { padding-left: 8px !important; padding-right: 8px !important; }
+  .form-shell .form-head { padding-left: 14px; padding-right: 14px; }
+  .lampiran-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lampiran-btn { font-size: .83rem; }
+  .search-bar { max-width: 100%; }
+  .code-pill { gap: 6px; font-size: .78rem; padding-left: 10px; letter-spacing: 0; }
+  .code-pill span { min-width: 0; }
+  .code-value { font-size: clamp(1.4rem, 6vw, 2rem) !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bg-waves svg, .contour, .orb, .sweep, .shimmer-muliadi { animation: none !important; }
+  #netCanvas { display: none !important; }
+}

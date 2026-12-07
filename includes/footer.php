@@ -21,7 +21,7 @@
 </style>
 
 <div class="text-center py-4" style="color: var(--muted); font-size: 0.9rem; line-height: 1.6;">
-    &copy; 2026 <strong>MONIKA e-ICV</strong><br>
+    &copy; 2026 <strong>MONIKA</strong><br>
     Balai Kekarantinaan Kesehatan Kelas I Banjarmasin<br>
     <span class="shimmer-muliadi">Created by Muliadi</span>
 </div>
