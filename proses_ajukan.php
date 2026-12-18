@@ -255,18 +255,11 @@ if (isset($_POST['submit_permohonan'])) {
 
         $pesan_wa .= "━━━━━━━━━━━━━━━━━━━━\n\n";
 
-        $pesan_wa .= "⏳ *STATUS: MENUNGGU VERIFIKASI*\n\n";
-
-        $pesan_wa .= "📝 *TINDAKAN ADMIN*\n";
-        $pesan_wa .= "Silakan masuk ke Portal Admin MONIKA untuk memeriksa kelengkapan dokumen dan menindaklanjuti permohonan sesuai prosedur yang berlaku.\n\n";
-
-        $pesan_wa .= "━━━━━━━━━━━━━━━━━━━━\n";
-
         $pesan_wa .= "✨ *MONIKA – Monitoring dan Informasi Kuota Sertifikat Vaksinasi Internasional*\n";
 
         $pesan_wa .= "Balai Kekarantinaan Kesehatan Kelas I Banjarmasin\n\n";
 
-        $pesan_wa .= "_Pesan ini dikirim secara otomatis oleh sistem MONIKA. Mohon tidak membalas pesan ini._";
+        $pesan_wa .= "_Pesan ini dikirim secara otomatis oleh sistem MONIKA._";
 
         /*
         |--------------------------------------------------------------------------

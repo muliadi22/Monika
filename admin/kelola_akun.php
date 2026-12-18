@@ -507,6 +507,239 @@ body{padding-left:0!important;padding-top:0!important}
     padding-right: clamp(16px, 3vw, 42px) !important;
 }
 </style>
+<style id="monika-akun-list-fix">
+/* Perbaikan tampilan Daftar Akun agar rapi & terlihat jelas (tanpa mengubah PHP/HTML/JS) */
+.page-wrap > .glass-card:last-of-type .table-responsive {
+    max-height: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow-y: visible !important;
+    overflow-x: auto !important;
+    overscroll-behavior: auto !important;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Desktop & Tablet (>= 768px): semua kolom & baris terlihat utuh */
+@media (min-width: 768px) {
+    .page-wrap > .glass-card:last-of-type .table-responsive {
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: var(--surface-2);
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table {
+        width: 100% !important;
+        min-width: 0 !important;
+        table-layout: fixed;
+        margin-bottom: 0;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th {
+        position: static !important;
+        top: auto !important;
+        z-index: auto !important;
+        padding: .85rem .9rem;
+        border-bottom: 1px solid var(--border);
+        vertical-align: middle;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:first-child {
+        border-top-left-radius: 15px;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:last-child {
+        border-top-right-radius: 15px;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(1) { width: 24% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(2) { width: 17% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(3) { width: 14% !important; text-align: center; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(4) { width: 11% !important; text-align: center; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(5) { width: 34% !important; text-align: right; }
+
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td {
+        padding: .95rem .9rem;
+        vertical-align: middle;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(1),
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(2) {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        overflow-wrap: break-word;
+        word-break: break-word;
+        line-height: 1.45;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(3),
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(4) {
+        text-align: center;
+        white-space: nowrap;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) {
+        text-align: right;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody tr:last-child td {
+        border-bottom: 0 !important;
+    }
+    .page-wrap > .glass-card:last-of-type .aksi-group {
+        gap: 6px;
+    }
+    .page-wrap > .glass-card:last-of-type .aksi-group .btn {
+        padding: .32rem .68rem;
+        font-size: .78rem;
+    }
+}
+
+/* Tablet portrait (768px - 991.98px): proporsi kolom dirapikan */
+@media (min-width: 768px) and (max-width: 991.98px) {
+    .page-wrap > .glass-card:last-of-type .akun-table thead th,
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td {
+        padding: .75rem .55rem;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(1) { width: 22% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(2) { width: 16% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(3) { width: 15% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(4) { width: 12% !important; }
+    .page-wrap > .glass-card:last-of-type .akun-table thead th:nth-child(5) { width: 35% !important; }
+    .page-wrap > .glass-card:last-of-type .role {
+        padding: 4px 8px;
+        font-size: .69rem;
+        gap: 4px;
+    }
+    .page-wrap > .glass-card:last-of-type .badge {
+        font-size: .69rem;
+    }
+    .page-wrap > .glass-card:last-of-type .aksi-group .btn {
+        padding: .28rem .55rem;
+        font-size: .73rem;
+    }
+}
+
+/* HP / layar sempit (< 768px): tampil sebagai kartu rapi agar seluruh data & tombol terlihat jelas tanpa scroll samping */
+@media (max-width: 767.98px) {
+    .page-wrap > .glass-card:last-of-type {
+        padding: 16px 14px !important;
+    }
+    .page-wrap > .glass-card:last-of-type .table-responsive {
+        overflow: visible !important;
+        border: 0 !important;
+        background: transparent !important;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table,
+    .page-wrap > .glass-card:last-of-type .akun-table tbody {
+        display: block;
+        width: 100% !important;
+        min-width: 0 !important;
+        table-layout: auto;
+        margin-bottom: 0;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table thead {
+        display: none;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody tr {
+        display: block;
+        width: 100%;
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 12px 14px;
+        margin-bottom: 12px;
+        box-shadow: 0 6px 18px -12px rgba(15, 23, 42, .18);
+    }
+    [data-theme="dark"] .page-wrap > .glass-card:last-of-type .akun-table tbody tr {
+        box-shadow: 0 8px 20px -12px rgba(0, 0, 0, .55);
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody tr:last-child {
+        margin-bottom: 0;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody tr:hover td {
+        background: transparent !important;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        width: 100% !important;
+        padding: 8px 0 !important;
+        border: 0 !important;
+        border-bottom: 1px dashed var(--border) !important;
+        text-align: right !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        overflow-wrap: anywhere;
+        line-height: 1.4;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td::before {
+        content: "";
+        flex: 0 0 auto;
+        font-size: .68rem;
+        font-weight: 800;
+        letter-spacing: .06em;
+        text-transform: uppercase;
+        color: var(--muted);
+        text-align: left;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(1) {
+        padding-top: 2px !important;
+        font-size: .95rem;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(1)::before { content: "Nama"; }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(2) {
+        font-size: .88rem;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(2)::before { content: "Username"; }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(3)::before { content: "Role"; }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(4)::before { content: "Status"; }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding-top: 10px !important;
+        padding-bottom: 2px !important;
+        border-bottom: 0 !important;
+        text-align: left !important;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5)::before { content: "Aksi"; }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5):not(:has(.aksi-group)) {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        text-align: right !important;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 8px;
+        width: 100%;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group > form {
+        margin: 0;
+        display: flex;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group > form,
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group > button {
+        flex: 1 1 auto;
+        min-width: 112px;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group > form > .btn,
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td:nth-child(5) .aksi-group > button {
+        width: 100%;
+        min-height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: .78rem;
+        padding: .4rem .7rem;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td[colspan] {
+        display: block !important;
+        border-bottom: 0 !important;
+        text-align: center !important;
+        padding: 0 !important;
+    }
+    .page-wrap > .glass-card:last-of-type .akun-table tbody td[colspan]::before {
+        content: none !important;
+    }
+}
+</style>
 </head>
 <body>
 <nav class="navbar navbar-admin sticky-top py-3 mb-4 no-print">

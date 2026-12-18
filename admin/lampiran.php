@@ -652,6 +652,181 @@ button.btn-logout-merah:active {
     padding-right: clamp(16px, 3vw, 42px) !important;
 }
 </style>
+<style id="monika-lampiran-table-fix">
+/* Perbaikan responsif tabel Lampiran agar tidak terpotong (tanpa mengubah PHP/HTML/JS) */
+.scroll-area {
+    max-height: none !important;
+    height: auto !important;
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    -webkit-overflow-scrolling: touch;
+}
+
+/* Laptop / tablet landscape (col-lg-8 mulai menyempit) */
+@media (max-width: 1199.98px) {
+    .scroll-area .table {
+        width: 100% !important;
+        min-width: 0 !important;
+        table-layout: fixed;
+    }
+    .scroll-area .table > thead > tr > th,
+    .scroll-area .table > tbody > tr > td {
+        padding: .65rem .5rem;
+    }
+    .scroll-area .table > thead > tr > th:nth-child(1) { width: 41%; }
+    .scroll-area .table > thead > tr > th:nth-child(2) { width: 13%; }
+    .scroll-area .table > thead > tr > th:nth-child(3) { width: 21%; }
+    .scroll-area .table > thead > tr > th:nth-child(4) { width: 25%; }
+    .scroll-area .nama-dokumen {
+        min-width: 0 !important;
+        max-width: none !important;
+        overflow-wrap: break-word;
+    }
+    .scroll-area .aksi-kartu {
+        min-width: 0 !important;
+    }
+    .scroll-area .actions {
+        gap: 5px;
+    }
+    .scroll-area .chip {
+        max-width: 100%;
+    }
+}
+
+/* Tablet portrait & HP landscape (500px - 767px): Edit & Hapus berdampingan */
+@media (max-width: 767.98px) {
+    .scroll-area .table > thead > tr > th {
+        font-size: .64rem;
+        letter-spacing: .03em;
+        padding: .6rem .35rem;
+    }
+    .scroll-area .table > thead > tr > th.ps-3,
+    .scroll-area .table > tbody > tr > td.ps-3 {
+        padding-left: .6rem !important;
+    }
+    .scroll-area .table > thead > tr > th:last-child,
+    .scroll-area .table > tbody > tr > td:last-child {
+        padding-right: .55rem !important;
+    }
+    .scroll-area .table > tbody > tr > td {
+        padding: .65rem .35rem;
+        font-size: .78rem;
+    }
+    .scroll-area .table > thead > tr > th:nth-child(1) { width: 40%; }
+    .scroll-area .table > thead > tr > th:nth-child(2) { width: 13%; }
+    .scroll-area .table > thead > tr > th:nth-child(3) { width: 21%; }
+    .scroll-area .table > thead > tr > th:nth-child(4) { width: 26%; }
+    .scroll-area .nama-dokumen .judul {
+        font-size: .8rem;
+        line-height: 1.35;
+    }
+    .scroll-area .nama-dokumen .desc {
+        font-size: .72rem;
+        line-height: 1.4;
+    }
+    .scroll-area .nama-dokumen .nama-file {
+        font-size: .68rem;
+        overflow-wrap: anywhere;
+    }
+    .scroll-area .chip {
+        padding: 3px 7px;
+        font-size: .63rem;
+        gap: 3px;
+    }
+    .scroll-area .btn-edit,
+    .scroll-area .btn-del {
+        padding: 4px 8px;
+        font-size: .68rem;
+    }
+    .scroll-area .btn-edit i,
+    .scroll-area .btn-del i {
+        margin-right: 3px !important;
+    }
+}
+
+/* HP sempit (< 500px): keempat kolom tetap terlihat utuh tanpa terpotong */
+@media (max-width: 499.98px) {
+    section[aria-labelledby="judulDaftar"] .glass-card {
+        padding: 14px 10px !important;
+    }
+    .scroll-area .table > thead > tr > th {
+        font-size: .52rem;
+        letter-spacing: .01em;
+        padding: .55rem .15rem;
+    }
+    .scroll-area .table > thead > tr > th:nth-child(1) {
+        white-space: normal;
+        line-height: 1.25;
+    }
+    .scroll-area .table > thead > tr > th.ps-3,
+    .scroll-area .table > tbody > tr > td.ps-3 {
+        padding-left: .45rem !important;
+    }
+    .scroll-area .table > thead > tr > th:last-child,
+    .scroll-area .table > tbody > tr > td:last-child {
+        padding-right: .45rem !important;
+    }
+    .scroll-area .table > tbody > tr > td {
+        padding: .6rem .2rem;
+        font-size: .7rem;
+    }
+    .scroll-area .table > tbody > tr > td:nth-child(3) {
+        padding-left: .12rem;
+        padding-right: .12rem;
+    }
+    .scroll-area .table > thead > tr > th:nth-child(1) { width: 38%; }
+    .scroll-area .table > thead > tr > th:nth-child(2) { width: 15%; }
+    .scroll-area .table > thead > tr > th:nth-child(3) { width: 24%; }
+    .scroll-area .table > thead > tr > th:nth-child(4) { width: 23%; }
+    .scroll-area .nama-dokumen .judul {
+        font-size: .74rem;
+        line-height: 1.3;
+    }
+    .scroll-area .nama-dokumen .desc {
+        font-size: .65rem;
+        line-height: 1.35;
+    }
+    .scroll-area .nama-dokumen .nama-file {
+        font-size: .62rem;
+        line-height: 1.3;
+    }
+    .scroll-area .hint {
+        font-size: .62rem;
+    }
+    .scroll-area .chip {
+        padding: 3px 3px;
+        font-size: .52rem;
+        gap: 2px;
+        line-height: 1.2;
+        white-space: normal;
+        overflow-wrap: break-word;
+        text-align: center;
+    }
+    .scroll-area .actions {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+    }
+    .scroll-area .actions .js-hapus-form {
+        width: 100%;
+    }
+    .scroll-area .actions .btn-edit,
+    .scroll-area .actions .btn-del {
+        width: 100%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 4px;
+        font-size: .62rem;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    .scroll-area .actions .btn-edit i,
+    .scroll-area .actions .btn-del i {
+        margin-right: 2px !important;
+    }
+}
+</style>
 </head>
 <body>
 <nav class="navbar navbar-admin sticky-top py-3 mb-4">

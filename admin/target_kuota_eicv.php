@@ -830,6 +830,203 @@ button.btn-logout-merah:active {
   transform: translateY(0);
 }
 
+
+/* =========================================================
+   RESPONSIVE FIX TARGET KUOTA MONIKA
+   Hanya mengatur tata letak; seluruh PHP, data, dan fitur tetap.
+   ========================================================= */
+html, body {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+.main,
+.main > *,
+#pdfReport,
+#pdfReport > * {
+    min-width: 0;
+    max-width: 100%;
+}
+.top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px 18px;
+    width: 100%;
+}
+.top > div:first-child {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+.top > .no-print {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    min-width: 0;
+}
+.top > .no-print .btn {
+    white-space: nowrap;
+}
+#pdfReport {
+    width: 100%;
+    overflow: hidden;
+}
+.print-title {
+    width: 100%;
+    min-width: 0;
+}
+.report-heading {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.table-responsive {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 767.98px) {
+    .main {
+        width: 100%;
+        padding-left: 14px !important;
+        padding-right: 14px !important;
+    }
+    .top {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 14px;
+        margin-bottom: 20px;
+    }
+    .top > div:first-child {
+        flex: 1 1 auto;
+        width: 100%;
+    }
+    .eyebrow {
+        font-size: .68rem;
+        line-height: 1.45;
+        letter-spacing: 1.15px;
+        overflow-wrap: anywhere;
+    }
+    .h-title {
+        font-size: clamp(1.55rem, 7vw, 2rem);
+        line-height: 1.15;
+        margin: 5px 0 7px;
+    }
+    .sub {
+        font-size: .86rem;
+        line-height: 1.55;
+        max-width: 100%;
+        overflow-wrap: break-word;
+    }
+    .top > .no-print {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        gap: 9px;
+    }
+    .top > .no-print .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-width: 0;
+        min-height: 46px;
+        padding: .65rem .55rem;
+        font-size: .82rem;
+        white-space: normal;
+        line-height: 1.25;
+        text-align: center;
+        border-radius: 14px;
+    }
+    .print-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 8px 13px;
+        margin-bottom: 14px;
+    }
+    .report-logo {
+        width: clamp(38px, 12vw, 54px);
+        height: clamp(38px, 12vw, 54px);
+        flex: 0 0 clamp(38px, 12vw, 54px);
+    }
+    .report-heading {
+        flex: 1 1 auto;
+        min-width: 0;
+        text-align: center;
+    }
+    .report-heading h2 {
+        font-size: clamp(10px, 2.8vw, 13px);
+        line-height: 1.3;
+        overflow-wrap: break-word;
+    }
+    .report-heading p {
+        font-size: clamp(7px, 1.8vw, 8px);
+        line-height: 1.4;
+        overflow-wrap: break-word;
+    }
+    .tk-dashboard-grid {
+        min-width: 0;
+    }
+    .surface {
+        min-width: 0;
+    }
+    .chart-wrap {
+        width: 100%;
+        min-width: 0;
+    }
+    .target-form-actions {
+        flex-wrap: wrap;
+    }
+    .target-form-actions .footnote {
+        flex: 1 1 100%;
+        margin-right: 0 !important;
+    }
+    .target-form-actions .btn {
+        width: 100%;
+    }
+}
+
+@media (max-width: 420px) {
+    .top > .no-print {
+        grid-template-columns: 1fr;
+    }
+    .top > .no-print .btn {
+        min-height: 43px;
+    }
+    .print-title {
+        gap: 5px;
+        padding-left: 5px;
+        padding-right: 5px;
+    }
+    .report-logo {
+        width: 36px;
+        height: 36px;
+        flex-basis: 36px;
+    }
+    .report-heading h2 {
+        font-size: 10px;
+    }
+    .report-heading p {
+        font-size: 7px;
+    }
+}
+
+@media print {
+    html, body {
+        max-width: none;
+        overflow: visible !important;
+    }
+    .top {
+        display: none !important;
+    }
+}
+
 </style>
 <link rel="stylesheet" href="../assets/css/monika-ui-standard.css?v=3">
 <style id="monika-back-button-standard">
