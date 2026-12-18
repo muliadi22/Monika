@@ -62,18 +62,68 @@ function lampiran_bersihkan_nama_file(string $namaAsli): string {
     return mb_substr($base, 0, 180, 'UTF-8');
 }
 function lampiran_simpan_upload(array $validated): string {
-    if (!is_dir(MONIKA_DIR_LAMPIRAN) && !mkdir(MONIKA_DIR_LAMPIRAN, 0755, true)) throw new RuntimeException('Folder unggahan tidak bisa dibuat.');
-    $ext = $validated['ext'];
-    $base = lampiran_bersihkan_nama_file((string)($validated['name'] ?? ''));
-    $name = $base . '.' . $ext;
-    $dest = MONIKA_DIR_LAMPIRAN . $name;
-    $counter = 1;
-    while (file_exists($dest)) {
-        $name = $base . ' (' . $counter . ').' . $ext;
-        $dest = MONIKA_DIR_LAMPIRAN . $name;
-        $counter++;
+    // Gunakan path absolut berdasarkan lokasi file admin/lampiran.php.
+    $uploadDir = rtrim(MONIKA_DIR_LAMPIRAN, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+
+    // Pastikan direktori tersedia. PHP harus dijalankan oleh user yang memiliki
+    // hak tulis pada direktori ini (misalnya user http pada Synology Web Station).
+    if (!is_dir($uploadDir)) {
+        if (!@mkdir($uploadDir, 0775, true) && !is_dir($uploadDir)) {
+            $last = error_get_last();
+            error_log('MONIKA Lampiran: gagal membuat direktori ' . $uploadDir . ' | ' . ($last['message'] ?? 'unknown error'));
+            throw new RuntimeException('Folder unggahan belum tersedia atau server tidak diizinkan membuat folder. Periksa permission folder assets/lampiran/unggahan.');
+        }
     }
-    if (!move_uploaded_file($validated['tmp'], $dest)) throw new RuntimeException('Tidak dapat menyimpan file. Periksa izin folder assets/lampiran/unggahan.');
+
+    if (!is_dir($uploadDir)) {
+        throw new RuntimeException('Lokasi penyimpanan lampiran bukan direktori yang valid.');
+    }
+
+    if (!is_writable($uploadDir)) {
+        error_log('MONIKA Lampiran: direktori tidak writable: ' . $uploadDir . ' | PHP user: ' . (function_exists('get_current_user') ? get_current_user() : 'unknown'));
+        throw new RuntimeException('Server tidak memiliki izin tulis ke folder unggahan. Atur permission folder assets/lampiran/unggahan menjadi Read/Write untuk user Web Station.');
+    }
+
+    $tmp = (string)($validated['tmp'] ?? '');
+    if ($tmp === '' || !is_uploaded_file($tmp)) {
+        throw new RuntimeException('File upload sementara tidak valid atau sudah tidak tersedia. Silakan pilih ulang file.');
+    }
+
+    $ext = strtolower((string)($validated['ext'] ?? ''));
+    if (!in_array($ext, ['pdf', 'docx', 'jpg', 'jpeg', 'png'], true)) {
+        throw new RuntimeException('Ekstensi file tidak diizinkan.');
+    }
+
+    $base = lampiran_bersihkan_nama_file((string)($validated['name'] ?? 'dokumen'));
+
+    // Nama acak menghindari bentrok nama file dan mencegah file lama tertimpa.
+    try {
+        $suffix = bin2hex(random_bytes(8));
+    } catch (Throwable $e) {
+        error_log('MONIKA Lampiran: gagal membuat nama file acak: ' . $e->getMessage());
+        throw new RuntimeException('Tidak dapat menyiapkan nama file penyimpanan.');
+    }
+
+    $name = $base . '_' . $suffix . '.' . $ext;
+    $dest = $uploadDir . $name;
+
+    if (!@move_uploaded_file($tmp, $dest)) {
+        $last = error_get_last();
+        error_log('MONIKA Lampiran: move_uploaded_file gagal | sumber=' . $tmp . ' | tujuan=' . $dest . ' | ' . ($last['message'] ?? 'unknown error'));
+        throw new RuntimeException('File gagal disimpan oleh server. Periksa permission folder assets/lampiran/unggahan dan konfigurasi PHP upload_tmp_dir.');
+    }
+
+    // Pastikan file benar-benar tersimpan dan dapat dibaca.
+    clearstatcache(true, $dest);
+    if (!is_file($dest) || filesize($dest) <= 0) {
+        @unlink($dest);
+        error_log('MONIKA Lampiran: file tidak ditemukan atau kosong setelah upload: ' . $dest);
+        throw new RuntimeException('File tidak berhasil tersimpan dengan sempurna. Silakan coba kembali.');
+    }
+
+    // Hak baca file untuk web server; tidak mengubah permission direktori.
+    @chmod($dest, 0644);
+
     return 'assets/lampiran/unggahan/' . $name;
 }
 function lampiran_hapus_upload(string $path): void {
@@ -249,8 +299,23 @@ while ($r && ($d = mysqli_fetch_assoc($r))) $rows[] = $d;
         .table { --bs-table-bg:transparent;--bs-table-color:var(--text);--bs-table-border-color:var(--border); }
         .table thead th { color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.5px;background:var(--soft);border-bottom:1px solid var(--border);white-space:nowrap; }
         .table td { vertical-align:middle; }
-        .scroll-area { max-height:65vh;overflow:auto;scrollbar-color:#a5b4fc transparent; }
-        .scroll-area thead th { position:sticky;top:0;z-index:2; }
+        /* Daftar dokumen mengikuti tinggi konten; scroll cukup pada halaman utama. */
+        .scroll-area {
+            max-height:none !important;
+            height:auto !important;
+            overflow:visible !important;
+            scrollbar-width:auto;
+        }
+        .scroll-area thead th {
+            position:static;
+            top:auto;
+            z-index:auto;
+        }
+        /* Pastikan tabel tidak membuat area scroll tersendiri. */
+        .scroll-area .table {
+            margin-bottom:0;
+            min-width:100%;
+        }
         .nama-dokumen { max-width:370px;min-width:205px;overflow-wrap:anywhere; }
         .nama-dokumen .judul { font-size:.91rem;font-weight:700;line-height:1.45; }
         .nama-dokumen .nama-file { overflow-wrap:anywhere; }

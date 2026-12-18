@@ -588,7 +588,7 @@ html.intro-pre .monika-bar, html.intro-pre #layanan .text-center, html.intro-pre
 
         <h1 class="monika-title">
             <span class="ln"><span class="rise" style="--d:.35s"><span class="text-grad brand-big">MONIKA</span></span></span>
-            <span class="ln"><span class="rise" style="--d:.5s"><span class="sub-big" id="typed">Monitoring dan Informasi Kuota Sertifikat Vaksin Internasional</span><span class="typed-cursor"></span></span></span>
+            <span class="ln"><span class="rise" style="--d:.5s"><span class="sub-big" id="typed">Monitoring dan Informasi Kuota Sertifikat Vaksinasi Internasional</span><span class="typed-cursor"></span></span></span>
         </h1>
         <div class="monika-bar in-el" style="--d:.6s" aria-hidden="true"></div>
     </section>
@@ -763,7 +763,7 @@ html.intro-pre .monika-bar, html.intro-pre #layanan .text-center, html.intro-pre
     let tt; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 2200); }
 
     /* Efek mengetik */
-    const words = ['Monitoring dan Informasi Kuota Sertifikat Vaksin Internasional'];
+    const words = ['Monitoring dan Informasi Kuota Sertifikat Vaksinasi Internasional'];
     let w = 0, c = 0, del = false; const typed = $('#typed');
     function type() {
         if (!typed) return;

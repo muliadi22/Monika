@@ -406,7 +406,7 @@ input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:foc
                     <div class="big-ic"><i class="bi bi-x-octagon-fill pulse"></i></div>
                     <div class="position-relative">
                         <h4>Permohonan Ditolak</h4>
-                        <p>Mohon maaf, permohonan e-ICV Anda tidak dapat diproses lebih lanjut.</p>
+                        <p>Mohon maaf, Permohonan Anda Tidak Dapat Diproses Lebih Lanjut.</p>
                     </div>
                 </div>
                 

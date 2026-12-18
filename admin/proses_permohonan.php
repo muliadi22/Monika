@@ -593,7 +593,7 @@ if(isset($_POST['update_proses'])) {
     <?php require_once __DIR__ . '/../includes/favicon.php'; ?>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Proses Data - Admin Panel</title>
+    <title>Proses Data - MONIKA</title>
     <script>
         (function () {
             if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
@@ -677,6 +677,62 @@ if(isset($_POST['update_proses'])) {
         .group-title { font-weight: 700; font-size: 1.05rem; color: var(--text); margin-bottom: 1rem; display: flex; align-items: center; gap: 8px; border-bottom: 2px solid var(--soft); padding-bottom: 8px; }
         .group-title i { color: var(--primary); }
         .detail-group { margin-bottom: 1.5rem; padding-bottom: 0.5rem; }
+
+        /* Kartu detail: teks netral, efek hover halus dan konsisten di semua bagian. */
+        .detail-card-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+        .detail-info-card {
+            box-sizing:border-box; min-width:0; min-height:76px; padding:13px 15px;
+            border:1px solid var(--border); border-radius:14px; background:var(--surface-2);
+            display:flex; flex-direction:column; justify-content:center;
+            color:var(--text); box-shadow:0 1px 2px rgba(15,23,42,.025);
+            transition:transform .22s ease, border-color .22s ease, box-shadow .22s ease, background-color .22s ease;
+        }
+        .detail-info-card .data-label { font-size:.68rem; line-height:1.35; margin:0 0 5px; letter-spacing:.35px; color:var(--muted) !important; }
+        .detail-info-card .data-value { font-size:.94rem; line-height:1.45; margin:0; font-weight:650; color:var(--text) !important; overflow-wrap:anywhere; }
+        /* Kelas aksen/masa berlaku tetap dipakai pada markup, tetapi tidak mewarnai tulisan. */
+        .detail-info-card.is-accent, .detail-info-card.is-danger { background:var(--surface-2); border-color:var(--border); }
+        .detail-info-card.is-accent .data-label, .detail-info-card.is-accent .data-value,
+        .detail-info-card.is-danger .data-label, .detail-info-card.is-danger .data-value { color:inherit !important; }
+        /* Sorot hanya kartu Jumlah Permintaan dengan hijau emerald yang lembut. */
+        .detail-info-card.is-request-highlight {
+            background:#e5f7eb; border-color:#8bd3a5;
+            box-shadow:0 2px 6px rgba(22,101,52,.09);
+        }
+        .detail-info-card.is-request-highlight .data-label {
+            color:#166534 !important; font-weight:800;
+        }
+        .detail-info-card.is-request-highlight .data-value {
+            color:#15803d !important; font-size:1.05rem; font-weight:800;
+        }
+        @media (hover:hover) and (pointer:fine) {
+            .detail-info-card.is-request-highlight:hover {
+                transform:translateY(-3px); border-color:#36b56a;
+                background:#d9f3e2;
+                box-shadow:0 9px 22px rgba(22,101,52,.16);
+            }
+        }
+        [data-theme="dark"] .detail-info-card.is-request-highlight {
+            background:rgba(34,197,94,.10); border-color:rgba(74,222,128,.32);
+        }
+        [data-theme="dark"] .detail-info-card.is-request-highlight .data-label,
+        [data-theme="dark"] .detail-info-card.is-request-highlight .data-value { color:var(--text) !important; }
+        .detail-info-card.is-wide { grid-column:1/-1; }
+        .detail-info-card .detail-link { align-self:flex-start; margin-top:2px; }
+        @media (hover:hover) and (pointer:fine) {
+            .detail-info-card:hover {
+                transform:translateY(-3px); border-color:rgba(99,102,241,.58);
+                background:linear-gradient(135deg, rgba(99,102,241,.055), var(--surface-2) 72%);
+                box-shadow:0 9px 22px rgba(79,70,229,.11);
+            }
+        }
+        [data-theme="dark"] .detail-info-card:hover { background:linear-gradient(135deg, rgba(139,147,255,.12), var(--surface-2) 72%); }
+        @media(max-width:575.98px) {
+            .detail-card-grid { grid-template-columns:minmax(0,1fr); gap:9px; }
+            .detail-info-card { min-height:68px; padding:11px 13px; }
+            .detail-info-card.is-wide { grid-column:auto; }
+        }
+        @media(prefers-reduced-motion:reduce) { .detail-info-card { transition:none; } .detail-info-card:hover { transform:none; } }
+
 
         .stepper-container { display: flex; align-items: center; justify-content: space-between; position: relative; margin-bottom: 2rem; padding: 0 10px; }
         .stepper-line { position: absolute; top: 50%; left: 0; right: 0; height: 3px; background: var(--border); transform: translateY(-50%); z-index: 1; }
@@ -1059,67 +1115,46 @@ button.btn-logout-merah:active {
                 </div>
                 
                 <div>
+                    <!-- Seluruh data ditampilkan sebagai kartu dengan urutan mengikuti formulir pengajuan. -->
                     <div class="detail-group">
-                        <div class="group-title"><i class="bi bi-person-badge"></i> Data Pemohon & Klinik</div>
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="data-label">Tanggal Permohonan</div><div class="data-value"><?php echo tglWeb($data['tanggal_permohonan'], $nama_bulan_indo); ?></div>
-                                <div class="data-label">Nama Pemohon</div><div class="data-value"><?php echo htmlspecialchars($data['nama_pemohon']); ?></div>
-                                <div class="data-label">Nama Klinik</div><div class="data-value" style="color: var(--primary); font-size: 1.15rem;"><?php echo htmlspecialchars($data['nama_klinik']); ?></div>
-                                <div class="data-label">Kabupaten / Kota</div><div class="data-value"><?php echo !empty($data['nama_kabupaten']) ? htmlspecialchars($data['nama_kabupaten']) : '-'; ?></div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="data-label">No Izin Penerbitan</div><div class="data-value"><?php echo htmlspecialchars($data['no_izin_penerbitan']); ?></div>
-                                <div class="data-label text-danger">Masa Berlaku Izin</div><div class="data-value text-danger"><?php echo (!empty($data['masa_berlaku_izin']) && $data['masa_berlaku_izin'] != '0000-00-00') ? tglWeb($data['masa_berlaku_izin'], $nama_bulan_indo) : '-'; ?></div>
-                            </div>
+                        <div class="group-title"><i class="bi bi-person-badge"></i> Data Pemohon &amp; Klinik</div>
+                        <div class="detail-card-grid">
+                            <div class="detail-info-card"><div class="data-label">Tanggal Permohonan</div><div class="data-value"><?php echo !empty($data['tanggal_permohonan']) ? tglWeb($data['tanggal_permohonan'], $nama_bulan_indo) : '-'; ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Nama Pemohon</div><div class="data-value"><?php echo e($data['nama_pemohon'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Nama Klinik</div><div class="data-value"><?php echo e($data['nama_klinik'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Kabupaten / Kota</div><div class="data-value"><?php echo e(($data['nama_kabupaten'] ?? '') !== '' ? $data['nama_kabupaten'] : '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">No Izin Penerbitan</div><div class="data-value"><?php echo e($data['no_izin_penerbitan'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card is-danger"><div class="data-label">Masa Berlaku Izin</div><div class="data-value"><?php echo (!empty($data['masa_berlaku_izin']) && $data['masa_berlaku_izin'] !== '0000-00-00') ? tglWeb($data['masa_berlaku_izin'], $nama_bulan_indo) : '-'; ?></div></div>
                         </div>
                     </div>
 
                     <div class="detail-group">
-                        <div class="group-title"><i class="bi bi-clipboard2-pulse"></i> Data EICV & Permintaan</div>
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="data-label">Jumlah Stock Akhir EICV</div><div class="data-value"><?php echo $data['jumlah_stock_akhir_eicv']; ?></div>
-                                <div class="data-label">Jumlah Pemakaian EICV</div><div class="data-value"><?php echo $data['jumlah_pemakaian_eicv']; ?></div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="data-label" style="color: #10b981;">Jumlah Permintaan</div><div class="data-value" style="color: #10b981; font-size: 1.15rem;"><?php echo $data['jumlah_permintaan']; ?></div>
-                            </div>
+                        <div class="group-title"><i class="bi bi-clipboard2-pulse"></i> Data EICV &amp; Permintaan</div>
+                        <div class="detail-card-grid">
+                            <div class="detail-info-card"><div class="data-label">Jumlah Stock Akhir EICV</div><div class="data-value"><?php echo (int)($data['jumlah_stock_akhir_eicv'] ?? 0); ?></div></div>
+                            <div class="detail-info-card is-request-highlight"><div class="data-label">Jumlah Permintaan</div><div class="data-value"><?php echo (int)($data['jumlah_permintaan'] ?? 0); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Jumlah Pemakaian EICV</div><div class="data-value"><?php echo (int)($data['jumlah_pemakaian_eicv'] ?? 0); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Link Dokumentasi Penyuntikan (Google Drive)</div><div class="data-value">
+                                <?php if (!empty($data['link_dokumentasi'])): ?>
+                                    <a href="<?php echo e($data['link_dokumentasi']); ?>" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary rounded-pill detail-link" style="font-weight:600;padding:5px 14px;"><i class="bi bi-box-arrow-up-right me-1"></i> Buka Link Dokumentasi</a>
+                                <?php else: ?><span class="text-muted fst-italic">-</span><?php endif; ?>
+                            </div></div>
                         </div>
-                        
-                        <!-- ============ Tampilan Link Dokumentasi ============ -->
-                        <div class="row mt-2">
-                            <div class="col-12">
-                                <div class="data-label">Link Dokumentasi Penyuntikan</div>
-                                <div class="data-value">
-                                    <?php if (!empty($data['link_dokumentasi'])): ?>
-                                        <a href="<?php echo htmlspecialchars($data['link_dokumentasi']); ?>" target="_blank" class="btn btn-sm btn-outline-primary rounded-pill mt-1" style="font-weight: 600; padding: 4px 14px;">
-                                            <i class="bi bi-box-arrow-up-right me-1"></i> Buka Link Dokumentasi
-                                        </a>
-                                    <?php else: ?>
-                                        <span class="text-muted fst-italic fs-6">Tidak ada link dilampirkan</span>
-                                    <?php endif; ?>
-                                </div>
-                            </div>
-                        </div>
-                        <!-- =================================================== -->
                     </div>
 
                     <div class="detail-group">
-                        <div class="group-title"><i class="bi bi-receipt-cutoff"></i> Data Faktur & Vaksin</div>
-                        <div class="row">
-                            <div class="col-md-6">
-                                <div class="data-label">Tanggal Faktur</div><div class="data-value"><?php echo tglWeb($data['tanggal_faktur'], $nama_bulan_indo); ?></div>
-                                <div class="data-label">Nama Distributor</div><div class="data-value"><?php echo htmlspecialchars($data['nama_distributor']); ?></div>
-                                <div class="data-label">No Faktur</div><div class="data-value"><?php echo htmlspecialchars($data['no_invoice']); ?></div>
-                                <div class="data-label">Jumlah Pembelian</div><div class="data-value"><?php echo $data['jumlah_pembelian']; ?></div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="data-label">Merek Vaksin</div><div class="data-value"><?php echo htmlspecialchars($data['merek_vaksin']); ?></div>
-                                <div class="data-label">Jenis Vaksin</div><div class="data-value"><?php echo htmlspecialchars($data['jenis_vaksin']); ?></div>
-                                <div class="data-label">No Batch</div><div class="data-value"><?php echo htmlspecialchars($data['batch_vaksin']); ?></div>
-                                <div class="data-label">Exp Date</div><div class="data-value"><?php echo tglWeb($data['exp_date'], $nama_bulan_indo); ?></div>
-                            </div>
+                        <div class="group-title"><i class="bi bi-receipt-cutoff"></i> Data Faktur &amp; Vaksin</div>
+                        <div class="detail-card-grid">
+                            <div class="detail-info-card"><div class="data-label">Tanggal Faktur</div><div class="data-value"><?php echo (!empty($data['tanggal_faktur']) && $data['tanggal_faktur'] !== '0000-00-00') ? tglWeb($data['tanggal_faktur'], $nama_bulan_indo) : '-'; ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Nama Distributor</div><div class="data-value"><?php echo e($data['nama_distributor'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">No Faktur</div><div class="data-value"><?php echo e($data['no_invoice'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Jumlah Pembelian</div><div class="data-value"><?php echo (int)($data['jumlah_pembelian'] ?? 0); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Merek Vaksin</div><div class="data-value"><?php echo e($data['merek_vaksin'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Jenis Vaksin</div><div class="data-value"><?php echo e($data['jenis_vaksin'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Exp Date</div><div class="data-value"><?php echo (!empty($data['exp_date']) && $data['exp_date'] !== '0000-00-00') ? tglWeb($data['exp_date'], $nama_bulan_indo) : '-'; ?></div></div>
+                            <div class="detail-info-card"><div class="data-label">Batch Vaksin</div><div class="data-value"><?php echo e($data['batch_vaksin'] ?? '-'); ?></div></div>
+                            <div class="detail-info-card is-accent"><div class="data-label">Jumlah Vaksin MM</div><div class="data-value"><?php echo (int)($data['jumlah_vaksin_mm'] ?? 0); ?></div></div>
+                            <div class="detail-info-card is-accent"><div class="data-label">Jumlah Vaksin Polio</div><div class="data-value"><?php echo (int)($data['jumlah_vaksin_polio'] ?? 0); ?></div></div>
                         </div>
                     </div>
                 </div>
